@@ -53,6 +53,12 @@ export function playTide() {
   setTimeout(() => tone(523, 0.16), 190);
 }
 
+// Short attention blip when the 5-second tide countdown starts.
+export function playWarning() {
+  tone(880, 0.08, 'square', 0.04);
+  setTimeout(() => tone(660, 0.08, 'square', 0.04), 120);
+}
+
 export function playEnd() {
   tone(523, 0.15);
   setTimeout(() => tone(659, 0.15), 140);

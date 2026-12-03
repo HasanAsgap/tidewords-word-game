@@ -58,6 +58,36 @@ html, body {
 .howto li { margin-bottom: 6px; }
 .controls { font-size: 14px; color: #33505e; margin: 10px 0 0; }
 
+/* Golden legend on the start screen: a sample golden tile + the 3x rule. */
+.golden-legend {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  text-align: left;
+  background: #fff3c4;
+  border: 2px solid #c98a00;
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin-bottom: 20px;
+  font-size: 15px;
+  line-height: 1.45;
+  color: #3a2a00;
+}
+.golden-sample {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: #e8a100;
+  color: #2a1e00;
+  font-size: 26px;
+  font-weight: 800;
+  box-shadow: 0 0 0 3px #2a1e00, 0 3px 0 #7a5200;
+}
+
 .big-btn {
   font-size: 24px;
   font-weight: 800;
@@ -119,6 +149,16 @@ html, body {
 }
 .tide-fill.urgent { background: linear-gradient(90deg, #ff5a3c, #ffb03c); }
 .tide-label { font-size: 13px; color: #bfe3ff; text-align: right; margin-top: 3px; font-weight: 700; }
+/* 5-second countdown: bigger, orange, pulsing — impossible to miss. */
+.tide-label.countdown {
+  font-size: 17px;
+  color: #ffb03c;
+  animation: countdownPulse 1s ease infinite;
+}
+@keyframes countdownPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
 
 /* ---- word preview ---- */
 .word-preview {
@@ -172,6 +212,7 @@ html, body {
   -webkit-user-select: none;
   touch-action: none;
   transition: transform 0.08s ease, background 0.12s ease;
+  position: relative;
 }
 .tile:hover { transform: translateY(-2px); }
 .tile.picked {
@@ -180,12 +221,31 @@ html, body {
   box-shadow: 0 3px 0 #1a8a80;
   transform: scale(1.06);
 }
+/* Golden tile: deep gold with a dark outline and a x3 badge, so the 3x
+   mechanic reads at a glance instead of looking like a pale tile. */
 .tile.golden {
-  background: #f5b301;
-  color: #3a2a00;
-  box-shadow: 0 0 0 3px #ffe08a, 0 3px 0 #b57e00;
+  background: #e8a100;
+  color: #2a1e00;
+  box-shadow: 0 0 0 3px #2a1e00, 0 0 16px rgba(255, 200, 40, 0.9), 0 3px 0 #7a5200;
+}
+.tile.golden::after {
+  content: "×3";
+  position: absolute;
+  top: 2px;
+  right: 5px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0;
+  color: #2a1e00;
 }
 .tile.golden.picked { background: #ffcf3d; }
+/* Fresh golden tile after a tide: pulse for a second so the move is seen. */
+.tile.golden-new { animation: goldpulse 1s ease; }
+@keyframes goldpulse {
+  0% { transform: scale(1); box-shadow: 0 0 0 3px #2a1e00, 0 0 0 rgba(255, 200, 40, 0); }
+  50% { transform: scale(1.14); box-shadow: 0 0 0 5px #ffe08a, 0 0 26px rgba(255, 200, 40, 1); }
+  100% { transform: scale(1); box-shadow: 0 0 0 3px #2a1e00, 0 0 16px rgba(255, 200, 40, 0.9); }
+}
 .tile.washed { animation: wash 0.45s ease; }
 @keyframes wash {
   0% { transform: translateY(0); opacity: 1; }
@@ -277,6 +337,29 @@ html, body {
 }
 .stats dt { color: #33505e; font-weight: 700; }
 .stats dd { margin: 0; font-weight: 800; color: #0b2a4a; }
+
+/* End screen: the words found this game, with their points. */
+.end-words-title { margin: 0 0 6px; font-size: 16px; color: #33505e; }
+.end-words-list {
+  list-style: none;
+  margin: 0 0 20px;
+  padding: 0;
+  text-align: left;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.end-words-list li {
+  display: flex;
+  justify-content: space-between;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #0b2a4a;
+  padding: 4px;
+  border-bottom: 1px solid #e3cd8f;
+}
+.end-words-list li:last-child { border-bottom: none; }
+.end-words-list .pts { color: #c98a00; }
 
 /* ---- narrow screens: stack the side panel under the board ---- */
 @media (max-width: 640px) {

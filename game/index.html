@@ -19,12 +19,16 @@
         <ol>
           <li><strong>Pick letters</strong> — click or drag across touching letters (any direction) to spell a word of 3 or more letters.</li>
           <li><strong>Submit</strong> — press SUBMIT or Enter. Real words score points; rare letters are worth more, words of 5+ letters score double.</li>
-          <li><strong>Mind the tide</strong> — every 15 seconds the tide washes in: the bottom row sinks away and fresh letters drop from the top. Finish your word first!</li>
+          <li><strong>Mind the tide</strong> — every 15 seconds the tide washes in: the bottom two rows sink away and fresh letters drop from the top. Finish your word first!</li>
           <li><strong>Chase gold</strong> — the glowing golden letter triples a word's score. A new one appears after every tide.</li>
           <li><strong>Keep the chain</strong> — submit another word within 5 seconds for a combo bonus.</li>
           <li><strong>2 minutes</strong> — score as much as you can before the clock runs out.</li>
         </ol>
         <p class="controls"><strong>Controls:</strong> mouse click or drag to pick letters &middot; Enter to submit &middot; Esc / Backspace to clear.</p>
+      </div>
+      <div class="golden-legend">
+        <span class="golden-sample" aria-hidden="true">G</span>
+        <span><strong>GOLDEN LETTER = 3&times;</strong> — a word using the golden tile scores triple. Watch for the new one after every tide.</span>
       </div>
       <button id="btn-play" class="big-btn" type="button">PLAY</button>
     </div>
@@ -65,7 +69,7 @@
     </div>
     <div id="help-panel" class="help-panel hidden">
       <h2>How to play</h2>
-      <p>Pick touching letters to spell words of 3+ letters, then SUBMIT. Every 15 seconds the tide washes the bottom row away and fresh letters drop in. The golden letter triples a word. Words within 5 seconds of each other build a combo. You have 2 minutes.</p>
+      <p>Pick touching letters to spell words of 3+ letters, then SUBMIT. Every 15 seconds the tide washes the bottom two rows away and fresh letters drop in. The golden letter triples a word. Words within 5 seconds of each other build a combo. You have 2 minutes.</p>
       <button id="btn-close-help" class="action-btn" type="button">GOT IT</button>
     </div>
   </section>
@@ -81,6 +85,8 @@
         <div><dt>Longest word</dt><dd id="end-longest">—</dd></div>
         <div><dt>Best word</dt><dd id="end-best">—</dd></div>
       </dl>
+      <h3 class="end-words-title">Words you found</h3>
+      <ul id="end-words-list" class="end-words-list"></ul>
       <button id="btn-again" class="big-btn" type="button">PLAY AGAIN</button>
     </div>
   </section>

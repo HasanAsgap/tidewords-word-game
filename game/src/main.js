@@ -6,11 +6,11 @@
 import { makeRng, seedFromUrl } from './random.js';
 import { loadWordSet, isWord } from './words.js';
 import { createBoard, washTide, isAdjacent, findWordOnBoard, SIZE } from './board.js';
-import { createTide, resetTide, tickTide, tideUrgent } from './tide.js';
+import { createTide, resetTide, tickTide, tideUrgent, tideEnterUrgent } from './tide.js';
 import { scoreWord, comboBonus } from './scoring.js';
 import { createRenderer } from './render.js';
 import { attachInput } from './input.js';
-import { ensureAudio, playPick, playValid, playInvalid, playTide, playEnd } from './audio.js';
+import { ensureAudio, playPick, playValid, playInvalid, playTide, playWarning, playEnd } from './audio.js';
 
 const GAME_SECONDS = 120;
 const TIDE_SECONDS = 15;
@@ -30,11 +30,13 @@ let picked = [];
 let score = 0;
 let timeLeft = GAME_SECONDS;
 let found = [];
+let foundWords = new Set();
 let chain = 0;
 let lastSubmitAt = 0;
 let longest = '';
 let best = null;
 let clockId = null;
+let tideAnimating = false;
 
 function currentWord() {
   return picked.map((i) => board.cells[i].letter).join('');
@@ -70,6 +72,9 @@ function pickTile(index, kind) {
   ensureAudio();
   const at = picked.indexOf(index);
   if (at >= 0) {
+    // Dragging over a tile that is already picked does nothing: without this
+    // guard a lingering drag would pop the last tile again and again.
+    if (kind === 'drag') return;
     // Tapping the last picked tile steps back one letter.
     if (at === picked.length - 1) {
       picked.pop();
@@ -95,7 +100,21 @@ function submitWord() {
   }
   if (!isWord(wordSet, word)) {
     renderer.setWordPreview(word, 'invalid');
-    renderer.setNote(`"${word}" is not in the word list — try another.`);
+    renderer.setNote(`"${word}" is not in the dictionary — try another word.`);
+    playInvalid();
+    picked = [];
+    renderer.paintBoard(board, picked);
+    setTimeout(() => {
+      if (state === 'playing' && picked.length === 0) {
+        renderer.setWordPreview('', '');
+        renderer.setNote('');
+      }
+    }, 900);
+    return;
+  }
+  if (foundWords.has(word)) {
+    renderer.setWordPreview(word, 'invalid');
+    renderer.setNote(`"${word}" was ALREADY FOUND — no points for repeats.`);
     playInvalid();
     picked = [];
     renderer.paintBoard(board, picked);
@@ -114,6 +133,7 @@ function submitWord() {
   const points = scoreWord(word, usesGolden()) + comboBonus(chain);
   score += points;
   found.push({ word, points });
+  foundWords.add(word);
   if (word.length > longest.length) longest = word;
   if (!best || points > best.points) best = { word, points };
   renderer.addFoundWord(word, points);
@@ -134,15 +154,18 @@ function doTide() {
   playTide();
   const hadPick = picked.length > 0;
   picked = [];
+  tideAnimating = true;
   renderer.washFlash(() => {
     washTide(board, rng);
     renderer.paintBoard(board, picked);
+    tideAnimating = false;
+    renderer.pulseGolden(board.goldenIndex);
   });
   renderer.setWordPreview('', '');
   renderer.setNote(
     hadPick
-      ? 'The tide washed your letters away — pick a fresh word!'
-      : 'The tide washed in — fresh letters on top!',
+      ? 'The tide washed your letters away — pick a fresh word! New golden letter on the board.'
+      : 'The tide washed in — fresh letters on top! New golden letter on the board.',
   );
 }
 
@@ -153,12 +176,15 @@ function endGame() {
     clockId = null;
   }
   playEnd();
-  renderer.fillEndStats({ score, words: found.length, longest, best });
+  renderer.fillEndStats({ score, words: found.length, longest, best, found });
   renderer.showScreen('end');
 }
 
 function tick() {
   if (state !== 'playing') return;
+  // The clock freezes while the tide animation runs, so the wash never
+  // eats into the player's remaining time.
+  if (tideAnimating) return;
   timeLeft -= 0.1;
   if (timeLeft <= 0) {
     timeLeft = 0;
@@ -167,6 +193,7 @@ function tick() {
     return;
   }
   if (tickTide(tide, 0.1)) doTide();
+  else if (tideEnterUrgent(tide)) playWarning();
   refreshHud();
 }
 
@@ -178,10 +205,12 @@ function startGame(gameSeed) {
   score = 0;
   timeLeft = GAME_SECONDS;
   found = [];
+  foundWords = new Set();
   chain = 0;
   lastSubmitAt = 0;
   longest = '';
   best = null;
+  tideAnimating = false;
   renderer.clearFound();
   renderer.paintBoard(board, picked);
   renderer.setWordPreview('', '');
@@ -207,10 +236,11 @@ function stagePlayShot() {
   submitWord();
 }
 
-// Stage the end screen: play three real words, then run the clock out.
+// Stage the end screen: play three DIFFERENT real words, then run the clock out.
 function stageEndShot() {
   startGame(seed);
   let played = 0;
+  const staged = new Set();
   const step = () => {
     if (played >= 3 || state !== 'playing') {
       timeLeft = 0;
@@ -218,13 +248,14 @@ function stageEndShot() {
       endGame();
       return;
     }
-    const path = findWordOnBoard(board, wordSet, 3);
+    const path = findWordOnBoard(board, wordSet, 3, staged);
     if (!path) {
       timeLeft = 0;
       refreshHud();
       endGame();
       return;
     }
+    staged.add(path.map((i) => board.cells[i].letter).join('').toLowerCase());
     for (const index of path) pickTile(index, 'shot');
     submitWord();
     played++;

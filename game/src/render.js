@@ -24,6 +24,7 @@ export function createRenderer() {
     endWords: $('end-words'),
     endLongest: $('end-longest'),
     endBest: $('end-best'),
+    endWordsList: $('end-words-list'),
   };
 
   function showScreen(name) {
@@ -46,7 +47,6 @@ export function createRenderer() {
       tile.dataset.index = String(i);
       tile.setAttribute('aria-label', `tile ${i + 1}`);
       tile.addEventListener('pointerdown', (e) => handlers.down(i, e));
-      tile.addEventListener('pointerenter', (e) => handlers.enter(i, e));
       tile.addEventListener('pointerup', (e) => handlers.up(i, e));
       els.board.appendChild(tile);
     }
@@ -65,14 +65,23 @@ export function createRenderer() {
     }
   }
 
-  // Flash the bottom row as it is washed away, then repaint.
+  // Flash the bottom two rows as they are washed away, then repaint.
   function washFlash(done) {
     const tiles = els.board.children;
-    for (let i = 20; i < 25; i++) tiles[i].classList.add('washed');
+    for (let i = 15; i < 25; i++) tiles[i].classList.add('washed');
     setTimeout(() => {
-      for (let i = 20; i < 25; i++) tiles[i].classList.remove('washed');
+      for (let i = 15; i < 25; i++) tiles[i].classList.remove('washed');
       done();
     }, 450);
+  }
+
+  // Pulse the new golden tile for a second so the player sees it moved.
+  function pulseGolden(index) {
+    const tiles = els.board.children;
+    const tile = tiles[index];
+    if (!tile) return;
+    tile.classList.add('golden-new');
+    setTimeout(() => tile.classList.remove('golden-new'), 1000);
   }
 
   function setWordPreview(text, state) {
@@ -95,6 +104,7 @@ export function createRenderer() {
     els.tideLabel.textContent = hud.tideUrgent
       ? `TIDE IN ${Math.ceil(hud.tideLeft)}s!`
       : `Next tide in ${Math.ceil(hud.tideLeft)}s`;
+    els.tideLabel.classList.toggle('countdown', hud.tideUrgent);
     els.combo.textContent = hud.combo > 0 ? `COMBO x${hud.combo + 1}` : '';
     els.foundCount.textContent = String(hud.foundCount);
   }
@@ -133,6 +143,23 @@ export function createRenderer() {
     els.endWords.textContent = String(stats.words);
     els.endLongest.textContent = stats.longest || '—';
     els.endBest.textContent = stats.best ? `${stats.best.word} (+${stats.best.points})` : '—';
+    els.endWordsList.innerHTML = '';
+    for (const entry of stats.found || []) {
+      const item = document.createElement('li');
+      const w = document.createElement('span');
+      w.textContent = entry.word;
+      const p = document.createElement('span');
+      p.className = 'pts';
+      p.textContent = `+${entry.points}`;
+      item.appendChild(w);
+      item.appendChild(p);
+      els.endWordsList.appendChild(item);
+    }
+    if ((stats.found || []).length === 0) {
+      const item = document.createElement('li');
+      item.textContent = 'No words found — the tide was faster this time.';
+      els.endWordsList.appendChild(item);
+    }
   }
 
   return {
@@ -141,6 +168,7 @@ export function createRenderer() {
     buildBoard,
     paintBoard,
     washFlash,
+    pulseGolden,
     setWordPreview,
     setNote,
     setHud,

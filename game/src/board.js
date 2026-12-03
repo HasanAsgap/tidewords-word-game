@@ -63,8 +63,10 @@ export function isAdjacent(a, b) {
 }
 
 // Move the golden glow to a fresh random tile (never the same tile twice).
+// Clears every tile's golden flag first: after a tide the old golden cell
+// has moved down a row, so only a full clear keeps exactly one golden tile.
 export function placeGolden(board, rng) {
-  if (board.goldenIndex >= 0) board.cells[board.goldenIndex].golden = false;
+  for (const cell of board.cells) cell.golden = false;
   let next = rng.int(CELLS);
   let guard = 0;
   while (next === board.goldenIndex && guard < 10) {
@@ -75,16 +77,20 @@ export function placeGolden(board, rng) {
   board.cells[next].golden = true;
 }
 
-// The tide: the bottom row sinks away, every row above falls one step, and a
-// fresh row of letters drops in at the top. Returns the indices that left.
+// The tide: the bottom two rows sink away, every row above falls two steps,
+// and two fresh rows of letters drop in at the top. Returns the indices that
+// left. The golden tile is re-picked afterwards, so it always sits on a
+// letter that is still on the board.
 export function washTide(board, rng) {
   const gone = [];
-  for (let c = 0; c < SIZE; c++) gone.push((SIZE - 1) * SIZE + c);
+  for (let r = SIZE - 2; r < SIZE; r++) {
+    for (let c = 0; c < SIZE; c++) gone.push(r * SIZE + c);
+  }
   const next = new Array(CELLS);
   for (let r = 0; r < SIZE; r++) {
     for (let c = 0; c < SIZE; c++) {
-      if (r === 0) next[c] = { letter: drawLetter(rng), golden: false };
-      else next[r * SIZE + c] = board.cells[(r - 1) * SIZE + c];
+      if (r < 2) next[r * SIZE + c] = { letter: drawLetter(rng), golden: false };
+      else next[r * SIZE + c] = board.cells[(r - 2) * SIZE + c];
     }
   }
   board.cells = next;
@@ -97,8 +103,9 @@ export function washTide(board, rng) {
 // mode and for a hint). Returns tile indices, or null when nothing fits.
 // Returns the FIRST word found of at least minLen letters: the search walks
 // every start in turn with its own node budget, so one bushy start cannot
-// starve the rest of the board.
-export function findWordOnBoard(board, wordSet, minLen = 4) {
+// starve the rest of the board. Words in `exclude` are skipped, so a caller
+// staging several words gets a different one each time.
+export function findWordOnBoard(board, wordSet, minLen = 4, exclude = null) {
   const maxLen = 8;
   const perStartBudget = 20000;
   const letters = board.cells.map((cell) => cell.letter.toLowerCase());
@@ -110,7 +117,7 @@ export function findWordOnBoard(board, wordSet, minLen = 4) {
       if (found || budget-- <= 0) return;
       if (path.length >= minLen) {
         const word = path.map((i) => letters[i]).join('');
-        if (wordSet.has(word)) {
+        if (wordSet.has(word) && !(exclude && exclude.has(word))) {
           found = [...path];
           return;
         }
