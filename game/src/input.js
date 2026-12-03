@@ -8,18 +8,28 @@
 // NOT use pointer capture: once a tile captures the pointer, Chromium
 // retargets every later pointer event to that tile, so dragging across tiles
 // stops working. A document-level pointerup finalises a drag even if the
-// pointer is released off the board, and a pointerleave on the board cancels
-// a drag that wanders off the grid, so a mouse drag can never strand a
-// half-picked word on screen.
+// pointer is released off the board. Releasing a drag that spanned 3+ tiles
+// submits the word (endPick gets the span); a tap, or a short drag, does
+// not. Dragging off the grid never wipes the word: the pick stays intact
+// until pointerup or an explicit clear.
 
 export function attachInput(callbacks) {
   let dragging = false;
+  let dragTiles = 0; // distinct tiles entered during this drag
+  let lastTile = -1;
 
+  // The tile under the pointer, but only when the pointer is inside the
+  // inner ~70% of it: dragging diagonally across a tile's corner must not
+  // snag the orthogonal neighbour it clips.
   function tileAt(x, y) {
     const el = document.elementFromPoint(x, y);
     if (!el || !el.closest) return -1;
     const tile = el.closest('.tile');
     if (!tile) return -1;
+    const r = tile.getBoundingClientRect();
+    const mx = r.width * 0.15;
+    const my = r.height * 0.15;
+    if (x < r.left + mx || x > r.right - mx || y < r.top + my || y > r.bottom - my) return -1;
     const n = parseInt(tile.dataset.index, 10);
     return Number.isFinite(n) ? n : -1;
   }
@@ -27,28 +37,26 @@ export function attachInput(callbacks) {
   function onDown(index, event) {
     event.preventDefault();
     dragging = true;
+    dragTiles = 1;
+    lastTile = index;
     callbacks.pick(index, 'start');
   }
 
   function onMove(event) {
     if (!dragging) return;
     const index = tileAt(event.clientX, event.clientY);
-    if (index >= 0) callbacks.pick(index, 'drag');
+    if (index >= 0 && index !== lastTile) {
+      lastTile = index;
+      dragTiles++;
+      callbacks.pick(index, 'drag');
+    }
   }
 
   function onUp(index, event) {
     if (dragging) {
       dragging = false;
-      callbacks.endPick();
+      callbacks.endPick(dragTiles);
     }
-  }
-
-  // A drag that leaves the board is cancelled outright: the half-picked
-  // word is cleared instead of sitting stranded on screen.
-  function onLeave(event) {
-    if (!dragging) return;
-    dragging = false;
-    if (callbacks.cancelPick) callbacks.cancelPick();
   }
 
   function onKey(event) {
@@ -63,14 +71,12 @@ export function attachInput(callbacks) {
   function onDocumentUp() {
     if (!dragging) return;
     dragging = false;
-    callbacks.endPick();
+    callbacks.endPick(dragTiles);
   }
 
   document.addEventListener('keydown', onKey);
   document.addEventListener('pointermove', onMove);
   document.addEventListener('pointerup', onDocumentUp);
-  const boardEl = document.getElementById('board');
-  if (boardEl) boardEl.addEventListener('pointerleave', onLeave);
 
   return {
     tileHandlers: { down: onDown, up: onUp },
@@ -78,7 +84,6 @@ export function attachInput(callbacks) {
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('pointermove', onMove);
       document.removeEventListener('pointerup', onDocumentUp);
-      if (boardEl) boardEl.removeEventListener('pointerleave', onLeave);
     },
   };
 }

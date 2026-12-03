@@ -35,8 +35,67 @@ const BAG =
   'Q' +
   'Z';
 
+// Vowels for the playability check. A Qu tile counts as a vowel: it carries
+// a U, so a board with Qu is never starved of vowels.
+const VOWEL_BAG = 'EEEEAAAAIIIIOOOOUUUU';
+const VOWELS = new Set(['A', 'E', 'I', 'O', 'U']);
+
+function isVowelTile(letter) {
+  return VOWELS.has(letter) || letter === 'Qu';
+}
+
+function drawVowel(rng) {
+  return VOWEL_BAG[rng.int(VOWEL_BAG.length)];
+}
+
 export function drawLetter(rng) {
-  return BAG[rng.int(BAG.length)];
+  const ch = BAG[rng.int(BAG.length)];
+  // A bare Q is almost always a dead tile on a 5x5 grid, so it comes as Qu
+  // (standard grid word games): the tile reads "Qu" and plays as Q+U.
+  return ch === 'Q' ? 'Qu' : ch;
+}
+
+// Keep a board playable: at least 8 vowel tiles in 25, no letter more than
+// twice in one column, no letter more than 5 times on the whole board.
+// Redraws offending tiles (never the golden or anchored one) until the
+// board passes, or 20 passes have run. Called after a fresh deal and after
+// every tide wash, so a clumpy draw can never reach the player.
+export function fixBoard(board, rng) {
+  for (let pass = 0; pass < 20; pass++) {
+    let changed = false;
+    const vowels = board.cells.filter((c) => isVowelTile(c.letter)).length;
+    if (vowels < 8) {
+      const cons = board.cells
+        .map((c, i) => i)
+        .filter((i) => !isVowelTile(board.cells[i].letter) && !board.cells[i].anchored && !board.cells[i].golden);
+      if (cons.length > 0) {
+        board.cells[cons[rng.int(cons.length)]].letter = drawVowel(rng);
+        changed = true;
+      }
+    }
+    for (let c = 0; c < SIZE; c++) {
+      const seen = {};
+      for (let r = 0; r < SIZE; r++) {
+        const i = r * SIZE + c;
+        const letter = board.cells[i].letter;
+        seen[letter] = (seen[letter] || 0) + 1;
+        if (seen[letter] > 2 && !board.cells[i].anchored && !board.cells[i].golden) {
+          board.cells[i].letter = drawLetter(rng);
+          changed = true;
+        }
+      }
+    }
+    const counts = {};
+    for (let i = 0; i < CELLS; i++) {
+      const letter = board.cells[i].letter;
+      counts[letter] = (counts[letter] || 0) + 1;
+      if (counts[letter] > 5 && !board.cells[i].anchored && !board.cells[i].golden) {
+        board.cells[i].letter = drawLetter(rng);
+        changed = true;
+      }
+    }
+    if (!changed) return;
+  }
 }
 
 export function createBoard(rng) {
@@ -45,6 +104,7 @@ export function createBoard(rng) {
     cells.push({ letter: drawLetter(rng), golden: false, anchored: false });
   }
   const board = { cells, goldenIndex: -1 };
+  fixBoard(board, rng);
   placeGolden(board, rng);
   return board;
 }
@@ -65,11 +125,14 @@ export function isAdjacent(a, b) {
 // Move the golden glow to a fresh random tile (never the same tile twice).
 // Clears every tile's golden flag first: after a tide the old golden cell
 // has moved down a row, so only a full clear keeps exactly one golden tile.
-export function placeGolden(board, rng) {
+// avoidIndex is the tile the new golden must not be (the previous golden):
+// pass it before resetting goldenIndex, or the guard below compares
+// against -1 and never fires.
+export function placeGolden(board, rng, avoidIndex = -1) {
   for (const cell of board.cells) cell.golden = false;
   let next = rng.int(CELLS);
   let guard = 0;
-  while (next === board.goldenIndex && guard < 10) {
+  while (next === avoidIndex && guard < 10) {
     next = rng.int(CELLS);
     guard++;
   }
@@ -78,17 +141,18 @@ export function placeGolden(board, rng) {
 }
 
 // The tide: the bottom two rows sink away, every row above falls two steps,
-// and two fresh rows of letters drop in at the top. Returns the indices that
-// left. The golden tile is re-picked afterwards, so it always sits on a
-// letter that is still on the board. An anchored tile (anchorIndex >= 0)
-// keeps its letter in place through the wash: the player chose to save it,
-// so the tide cannot take it. The anchor is consumed by the tide.
+// and two fresh rows of letters drop in at the top. The golden tile is
+// re-picked afterwards, so it always sits on a letter that is still on the
+// board. An anchored tile (anchorIndex >= 0) keeps its letter in place
+// through the wash: the player chose to save it, so the tide cannot take
+// it. The anchor is consumed by the tide. If the anchored tile was golden,
+// it keeps its golden status: saving the golden letter is the whole point
+// of anchoring it. The fresh board is validated (vowels, duplicates) so a
+// wash can never leave a dead grid behind.
 export function washTide(board, rng, anchorIndex = -1) {
-  const gone = [];
-  for (let r = SIZE - 2; r < SIZE; r++) {
-    for (let c = 0; c < SIZE; c++) gone.push(r * SIZE + c);
-  }
   const anchoredLetter = anchorIndex >= 0 ? board.cells[anchorIndex].letter : null;
+  const anchoredWasGolden = anchorIndex >= 0 && board.cells[anchorIndex].golden;
+  const prevGolden = board.goldenIndex;
   const next = new Array(CELLS);
   for (let r = 0; r < SIZE; r++) {
     for (let c = 0; c < SIZE; c++) {
@@ -98,15 +162,31 @@ export function washTide(board, rng, anchorIndex = -1) {
   }
   board.cells = next;
   board.goldenIndex = -1;
-  placeGolden(board, rng);
+  placeGolden(board, rng, prevGolden);
   if (anchorIndex >= 0 && anchoredLetter !== null && anchorIndex >= (SIZE - 2) * SIZE) {
     // The anchor sat in the washed rows: pin its letter back in place so
     // the tide cannot take it. An anchor in the top rows rides the fall
     // down two rows and keeps its letter (and its flag) on its own.
     board.cells[anchorIndex].letter = anchoredLetter;
     board.cells[anchorIndex].anchored = true;
+    if (anchoredWasGolden) {
+      for (const cell of board.cells) cell.golden = false;
+      board.cells[anchorIndex].golden = true;
+      board.goldenIndex = anchorIndex;
+    }
   }
-  return gone;
+  fixBoard(board, rng);
+}
+
+// Redraw the two fresh top rows (after a tide left too few playable
+// words). The golden and anchored tiles are never redealt, so the golden
+// index stays valid. The board is re-validated after the redeal.
+export function redealTopRows(board, rng) {
+  for (let i = 0; i < 2 * SIZE; i++) {
+    if (board.cells[i].golden || board.cells[i].anchored) continue;
+    board.cells[i] = { letter: drawLetter(rng), golden: false, anchored: false };
+  }
+  fixBoard(board, rng);
 }
 
 // Clear every anchor flag (called once the tide has consumed the anchor).
@@ -116,12 +196,13 @@ export function clearAnchors(board) {
 
 // Find a playable word on the board (depth-first, for the screenshot shot
 // mode and for a hint). Returns tile indices, or null when nothing fits.
-// Returns the FIRST word found of at least minLen letters: the search walks
-// every start in turn with its own node budget, so one bushy start cannot
-// starve the rest of the board. Words in `exclude` are skipped, so a caller
-// staging several words gets a different one each time.
-export function findWordOnBoard(board, wordSet, minLen = 4, exclude = null) {
-  const maxLen = 8;
+// Returns the FIRST word found of at least minLen and at most maxLen
+// letters: the search walks every start in turn with its own node budget,
+// so one bushy start cannot starve the rest of the board. Words in
+// `exclude` are skipped, so a caller staging several words gets a different
+// one each time. mustInclude forces the word through one tile (the golden
+// tile, for a staged shot that shows a golden-tripled word).
+export function findWordOnBoard(board, wordSet, minLen = 4, exclude = null, mustInclude = -1, maxLen = 8) {
   const perStartBudget = 20000;
   const letters = board.cells.map((cell) => cell.letter.toLowerCase());
 
@@ -130,9 +211,9 @@ export function findWordOnBoard(board, wordSet, minLen = 4, exclude = null) {
     let found = null;
     const walk = (path, used) => {
       if (found || budget-- <= 0) return;
-      if (path.length >= minLen) {
+      if (path.length >= minLen && path.length <= maxLen) {
         const word = path.map((i) => letters[i]).join('');
-        if (wordSet.has(word) && !(exclude && exclude.has(word))) {
+        if (wordSet.has(word) && !(exclude && exclude.has(word)) && (mustInclude < 0 || path.includes(mustInclude))) {
           found = [...path];
           return;
         }

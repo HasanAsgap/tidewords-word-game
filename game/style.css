@@ -11,7 +11,7 @@ html, body {
 }
 
 #app {
-  max-width: 720px;
+  max-width: 880px;
   margin: 0 auto;
   padding: 16px;
   min-height: 100vh;
@@ -75,6 +75,7 @@ html, body {
   color: #3a2a00;
 }
 .golden-sample {
+  position: relative;
   flex: none;
   width: 44px;
   height: 44px;
@@ -87,6 +88,16 @@ html, body {
   font-size: 26px;
   font-weight: 800;
   box-shadow: 0 0 0 3px #2a1e00, 0 3px 0 #7a5200;
+}
+/* The x3 badge on the legend's sample tile, matching the board. */
+.golden-sample::after {
+  content: "×3";
+  position: absolute;
+  top: 2px;
+  right: 5px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #2a1e00;
 }
 
 .big-btn {
@@ -170,11 +181,21 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 14px;
   font-size: 30px;
   font-weight: 800;
   letter-spacing: 4px;
   color: #0b2a4a;
   margin-bottom: 4px;
+}
+/* The live score formula next to the word being built, e.g. "4 x 1.25 = 5". */
+.preview-word { letter-spacing: 4px; }
+.preview-formula {
+  font-size: 18px;
+  letter-spacing: 0;
+  font-weight: 700;
+  color: #33505e;
+  white-space: nowrap;
 }
 .word-preview[data-state="valid"] { background: #c8f5c0; border-color: #3d9b4f; color: #145214; }
 .word-preview[data-state="invalid"] { background: #ffd2cc; border-color: #c0392b; color: #7a130b; animation: shake 0.3s ease; }
@@ -188,7 +209,7 @@ html, body {
 /* ---- board ---- */
 .game-layout { display: flex; gap: 12px; align-items: flex-start; }
 .board-col { flex: 1; min-width: 0; }
-.side-col { width: 200px; flex: none; }
+.side-col { width: 220px; flex: none; }
 #board-wrap { position: relative; }
 .board {
   display: grid;
@@ -205,7 +226,7 @@ html, body {
   border-radius: 10px;
   background: #fff8e2;
   color: #0b2a4a;
-  font-size: 26px;
+  font-size: 30px;
   font-weight: 800;
   cursor: pointer;
   box-shadow: 0 3px 0 #d8c08a;
@@ -214,8 +235,27 @@ html, body {
   touch-action: none;
   transition: transform 0.08s ease, background 0.12s ease;
   position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 .tile:hover { transform: translateY(-2px); }
+/* The letter, centred; a two-letter tile (Qu) sets a smaller size. */
+.tile-letter { line-height: 1; }
+.tile-letter.two { font-size: 21px; }
+/* The point value printed in the corner of every tile, so the scoring is
+   on the board instead of hidden in the code. */
+.tile-pts {
+  position: absolute;
+  bottom: 2px;
+  right: 5px;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  color: #7a6a45;
+}
+.tile.picked .tile-pts { color: #e6fffc; }
+.tile.golden .tile-pts { color: #2a1e00; }
 .tile.picked {
   background: #2ec4b6;
   color: #fff;
@@ -223,13 +263,18 @@ html, body {
   transform: scale(1.06);
 }
 /* Golden tile: deep gold with a dark outline and a x3 badge, so the 3x
-   mechanic reads at a glance instead of looking like a pale tile. */
+   mechanic reads at a glance instead of looking like a pale tile. The
+   badge lives on ::before and the anchor mark on ::after, so the two can
+   never overwrite each other. The golden tile sits above the waterline
+   wash (z-index 3 over the line's 2), so it still reads as gold while the
+   tide is in. */
 .tile.golden {
   background: #e8a100;
   color: #2a1e00;
   box-shadow: 0 0 0 3px #2a1e00, 0 0 16px rgba(255, 200, 40, 0.9), 0 3px 0 #7a5200;
+  z-index: 3;
 }
-.tile.golden::after {
+.tile.golden::before {
   content: "×3";
   position: absolute;
   top: 2px;
@@ -241,7 +286,9 @@ html, body {
 }
 .tile.golden.picked { background: #ffcf3d; }
 /* Anchored tile: the letter the player saved from the next tide. A small
-   anchor badge in the corner plus a blue ring, so it reads at a glance. */
+   anchor badge in the corner plus a blue ring, so it reads at a glance.
+   The badge is a dark pill with white text, so it stays high-contrast on
+   a cream, teal or gold tile alike. */
 .tile.anchored { box-shadow: 0 0 0 3px #2ec4b6, 0 3px 0 #1a8a80; }
 .tile.anchored::after {
   content: "⚓";
@@ -250,7 +297,10 @@ html, body {
   left: 4px;
   font-size: 12px;
   line-height: 1;
-  color: #0b6e66;
+  color: #fff;
+  background: #0b6e66;
+  border-radius: 4px;
+  padding: 2px 3px;
 }
 .tile.golden.anchored { box-shadow: 0 0 0 3px #2a1e00, 0 0 0 5px #2ec4b6, 0 0 16px rgba(255, 200, 40, 0.9), 0 3px 0 #7a5200; }
 /* Fresh golden tile after a tide: pulse for a second so the move is seen. */
@@ -265,10 +315,39 @@ html, body {
   0% { transform: translateY(0); opacity: 1; }
   100% { transform: translateY(46px); opacity: 0; }
 }
+/* After a wash, the settled board drops in: the tiles land with a short
+   slide instead of snapping into place. */
+.tile.dropped { animation: dropin 0.45s ease; }
+@keyframes dropin {
+  from { transform: translateY(-18px); opacity: 0.4; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+/* The numbered path line joining the picked tiles: an SVG overlay above
+   the board that never takes pointer events. */
+.path-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+}
+.path-line {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 4;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  opacity: 0.9;
+}
+.path-dot { fill: #0b2a4a; stroke: #fff; stroke-width: 2; }
+.path-num { fill: #fff; font-size: 11px; font-weight: 800; text-anchor: middle; }
 
 /* Water line: while the tide is in its 5-second warning zone, a rising band
    of sea covers the bottom two rows of the board, so the wash is visible on
-   the grid itself instead of only in the label above it. */
+   the grid itself instead of only in the label above it. The top edge is a
+   row of wave crests that slides sideways, so the water reads as moving. */
 .waterline {
   display: none;
   position: absolute;
@@ -281,6 +360,22 @@ html, body {
   border-top: 3px solid #bfe9ff;
   background: linear-gradient(180deg, rgba(55, 182, 255, 0.18), rgba(55, 182, 255, 0.5));
   z-index: 2;
+}
+.waterline::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -9px;
+  height: 9px;
+  background-image: radial-gradient(circle at 12px 9px, #bfe9ff 8px, transparent 9px);
+  background-size: 24px 9px;
+  background-repeat: repeat-x;
+  animation: waveSlide 1.4s linear infinite;
+}
+@keyframes waveSlide {
+  from { background-position-x: 0; }
+  to { background-position-x: 24px; }
 }
 #board-wrap.tide-urgent .waterline { display: block; animation: waterRise 0.6s ease; }
 @keyframes waterRise {

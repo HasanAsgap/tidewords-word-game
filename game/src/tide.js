@@ -5,11 +5,6 @@ export function createTide(intervalSeconds = 15) {
   return { interval: intervalSeconds, left: intervalSeconds, warned: false };
 }
 
-export function resetTide(tide) {
-  tide.left = tide.interval;
-  tide.warned = false;
-}
-
 // Advance the clock by dt seconds. Returns true exactly when a tide fires.
 export function tickTide(tide, dtSeconds) {
   tide.left -= dtSeconds;

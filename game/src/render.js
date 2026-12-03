@@ -1,6 +1,11 @@
 // Rendering for TIDEWORDS.
 // One job: turn game state into pixels. It owns the DOM and nothing else —
 // no rules, no scoring, no timing. Every id it touches lives in index.html.
+// Each tile prints its letter plus its point value, and the picked tiles are
+// joined by a numbered path line, so the scoring and the word are visible
+// at a glance instead of hidden in the code.
+
+import { letterValue } from './scoring.js';
 
 export function createRenderer() {
   const $ = (id) => document.getElementById(id);
@@ -11,6 +16,7 @@ export function createRenderer() {
     board: $('board'),
     boardWrap: $('board-wrap'),
     waterline: $('waterline'),
+    pathSvg: $('path-svg'),
     preview: $('word-preview'),
     note: $('word-note'),
     score: $('score'),
@@ -32,6 +38,10 @@ export function createRenderer() {
     endWordsList: $('end-words-list'),
   };
 
+  // The letter + point-value spans inside each tile, kept so paintBoard can
+  // update them without a query on every repaint.
+  let tileSpans = [];
+
   function showScreen(name) {
     els.start.classList.toggle('hidden', name !== 'start');
     els.game.classList.toggle('hidden', name !== 'game');
@@ -42,42 +52,112 @@ export function createRenderer() {
     els.help.classList.toggle('hidden', !open);
   }
 
-  // Build the 25 tile buttons once. The handlers get the tile index.
+  // Build the 25 tile buttons once. Each tile holds a letter span and a
+  // small point-value pip, so the score of every letter is on the board.
+  // The handlers get the tile index.
   function buildBoard(handlers) {
     els.board.innerHTML = '';
+    tileSpans = [];
     for (let i = 0; i < 25; i++) {
       const tile = document.createElement('button');
       tile.type = 'button';
       tile.className = 'tile';
       tile.dataset.index = String(i);
       tile.setAttribute('aria-label', `tile ${i + 1}`);
+      const letter = document.createElement('span');
+      letter.className = 'tile-letter';
+      const pts = document.createElement('span');
+      pts.className = 'tile-pts';
+      tile.appendChild(letter);
+      tile.appendChild(pts);
+      tileSpans.push({ letter, pts });
       tile.addEventListener('pointerdown', (e) => handlers.down(i, e));
       tile.addEventListener('pointerup', (e) => handlers.up(i, e));
       els.board.appendChild(tile);
     }
   }
 
-  // Paint letters, golden glow, anchor mark and picked state onto the tiles.
+  // Draw the numbered path line that joins the picked tiles, so a zigzag
+  // word reads at a glance. The overlay sits above the board and never
+  // takes pointer events.
+  function drawPath(picked) {
+    const svg = els.pathSvg;
+    if (!svg) return;
+    svg.replaceChildren();
+    if (picked.length < 2) return;
+    const svgRect = svg.getBoundingClientRect();
+    const pts = picked.map((i) => {
+      const r = els.board.children[i].getBoundingClientRect();
+      return [r.left + r.width / 2 - svgRect.left, r.top + r.height / 2 - svgRect.top];
+    });
+    const NS = 'http://www.w3.org/2000/svg';
+    const line = document.createElementNS(NS, 'polyline');
+    line.setAttribute('points', pts.map((p) => p.join(',')).join(' '));
+    line.setAttribute('class', 'path-line');
+    svg.appendChild(line);
+    pts.forEach((p, k) => {
+      const dot = document.createElementNS(NS, 'circle');
+      dot.setAttribute('cx', p[0]);
+      dot.setAttribute('cy', p[1]);
+      dot.setAttribute('r', 10);
+      dot.setAttribute('class', 'path-dot');
+      svg.appendChild(dot);
+      const num = document.createElementNS(NS, 'text');
+      num.setAttribute('x', p[0]);
+      num.setAttribute('y', p[1] + 4);
+      num.setAttribute('class', 'path-num');
+      num.textContent = String(k + 1);
+      svg.appendChild(num);
+    });
+  }
+
+  // Paint letters, point values, golden glow, anchor mark and picked state
+  // onto the tiles, then redraw the path line over the picked ones.
   function paintBoard(board, picked) {
     const tiles = els.board.children;
     for (let i = 0; i < 25; i++) {
       const tile = tiles[i];
       const cell = board.cells[i];
-      tile.textContent = cell.letter;
+      const spans = tileSpans[i];
+      if (spans) {
+        spans.letter.textContent = cell.letter;
+        spans.letter.classList.toggle('two', cell.letter.length > 1);
+        spans.pts.textContent = String(letterValue(cell.letter));
+      } else {
+        tile.textContent = cell.letter;
+      }
       tile.classList.toggle('golden', cell.golden);
       tile.classList.toggle('anchored', !!cell.anchored);
       tile.classList.toggle('picked', picked.includes(i));
       tile.classList.toggle('washed', false);
     }
+    drawPath(picked);
   }
 
-  // Flash the bottom two rows as they are washed away, then repaint.
-  function washFlash(done) {
+  // Flash the bottom two rows as they are washed away, then repaint. An
+  // anchored tile does not sink: it is the one letter the tide cannot take,
+  // so it stays put while the rest of the row washes out.
+  function washFlash(board, done) {
     const tiles = els.board.children;
-    for (let i = 15; i < 25; i++) tiles[i].classList.add('washed');
+    for (let i = 15; i < 25; i++) {
+      if (!board.cells[i].anchored) tiles[i].classList.add('washed');
+    }
     setTimeout(() => {
       for (let i = 15; i < 25; i++) tiles[i].classList.remove('washed');
       done();
+    }, 450);
+  }
+
+  // After a wash, the settled board drops in: every tile that is not
+  // anchored lands with a short slide, so the new rows arrive visibly
+  // instead of snapping into place.
+  function dropIn(board) {
+    const tiles = els.board.children;
+    for (let i = 0; i < 25; i++) {
+      if (!board.cells[i].anchored) tiles[i].classList.add('dropped');
+    }
+    setTimeout(() => {
+      for (let i = 0; i < 25; i++) tiles[i].classList.remove('dropped');
     }, 450);
   }
 
@@ -90,9 +170,25 @@ export function createRenderer() {
     setTimeout(() => tile.classList.remove('golden-new'), 1000);
   }
 
-  function setWordPreview(text, state) {
-    els.preview.textContent = text || 'Pick letters to spell a word';
+  // The word being built, plus its score formula when one applies
+  // (e.g. "SETS  4 x 1.25 = 5"), so the player sees the maths live.
+  function setWordPreview(text, state, formula) {
+    els.preview.innerHTML = '';
     els.preview.dataset.state = state || '';
+    if (!text) {
+      els.preview.textContent = 'Pick letters to spell a word';
+      return;
+    }
+    const word = document.createElement('span');
+    word.className = 'preview-word';
+    word.textContent = text;
+    els.preview.appendChild(word);
+    if (formula) {
+      const f = document.createElement('span');
+      f.className = 'preview-formula';
+      f.textContent = formula;
+      els.preview.appendChild(f);
+    }
   }
 
   function setNote(text) {
@@ -104,7 +200,7 @@ export function createRenderer() {
     const total = Math.max(0, Math.ceil(hud.timeLeft));
     els.timer.textContent = `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
     els.timer.classList.toggle('low', total <= 15);
-    const frac = Math.max(0, Math.min(1, hud.tideLeft / hud.tideTotal));
+    const frac = hud.tideFrac ?? Math.max(0, Math.min(1, hud.tideLeft / hud.tideTotal));
     els.tideFill.style.width = `${Math.round(frac * 100)}%`;
     els.tideFill.classList.toggle('urgent', hud.tideUrgent);
     els.tideLabel.textContent = hud.tideUrgent
@@ -190,6 +286,7 @@ export function createRenderer() {
     buildBoard,
     paintBoard,
     washFlash,
+    dropIn,
     pulseGolden,
     setWordPreview,
     setNote,
