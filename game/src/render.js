@@ -5,7 +5,8 @@
 // joined by a numbered path line, so the scoring and the word are visible
 // at a glance instead of hidden in the code.
 
-import { letterValue } from './scoring.js';
+import { letterValue, formatMultiplier, comboMultiplier } from './scoring.js';
+import { WASH_START_INDEX, CELLS } from './board.js';
 
 export function createRenderer() {
   const $ = (id) => document.getElementById(id);
@@ -27,15 +28,24 @@ export function createRenderer() {
     comboMeter: $('combo-meter'),
     comboFill: $('combo-fill'),
     anchorBtn: $('btn-anchor'),
+    anchorCount: $('anchor-count'),
+    legendTide: $('legend-tide'),
+    legendAnchors: $('legend-anchors'),
     foundList: $('found-list'),
     foundCount: $('found-count'),
     help: $('help-panel'),
+    helpBackdrop: $('help-backdrop'),
     floatLayer: $('float-layer'),
     endScore: $('end-score'),
     endWords: $('end-words'),
     endLongest: $('end-longest'),
     endBest: $('end-best'),
+    endPersonalBest: $('end-personal-best'),
+    endLongestYet: $('end-longest-yet'),
+    endRescues: $('end-rescues'),
+    endMaxCombo: $('end-max-combo'),
     endWordsList: $('end-words-list'),
+    endMissedList: $('end-missed-list'),
   };
 
   // The letter + point-value spans inside each tile, kept so paintBoard can
@@ -50,6 +60,10 @@ export function createRenderer() {
 
   function setHelp(open) {
     els.help.classList.toggle('hidden', !open);
+    // The backdrop is a full-screen dimmed overlay behind the panel: it
+    // blocks pointer events to the board while help is open, so the
+    // paused clock cannot be played around.
+    if (els.helpBackdrop) els.helpBackdrop.classList.toggle('hidden', !open);
   }
 
   // Build the 25 tile buttons once. Each tile holds a letter span and a
@@ -79,27 +93,46 @@ export function createRenderer() {
 
   // Draw the path that joins the picked tiles, so a zigzag word reads at
   // a glance. The overlay sits above the board and never takes pointer
-  // events. The line is thin and translucent and the step order lives in
-  // small badges tucked into the top-left corner of each picked tile
-  // (opposite the x3 badge top-right and the point pip bottom-right), so
-  // the letter itself is never covered: an opaque dot dead-centre over a
-  // tile hides the very letter the player is spelling.
+  // events. The segments join tile EDGES, not centres: each one stops
+  // about a third of a tile short of the letter at both ends, so the line
+  // lives in the gap between tiles and never strikes through a letter.
+  // The step order lives in small badges tucked into the top-left corner
+  // of each picked tile (opposite the x3 badge top-right and the point pip
+  // bottom-right), so the letter itself is never covered: an opaque dot
+  // dead-centre over a tile hides the very letter the player is spelling.
+  // The last pick is remembered so a window resize redraws the path at the
+  // new tile positions instead of leaving it stale.
+  let lastPicked = [];
+
   function drawPath(picked) {
     const svg = els.pathSvg;
     if (!svg) return;
     svg.replaceChildren();
     if (picked.length < 2) return;
     const svgRect = svg.getBoundingClientRect();
-    const pts = picked.map((i) => {
+    const centres = picked.map((i) => {
       const r = els.board.children[i].getBoundingClientRect();
-      return [r.left + r.width / 2 - svgRect.left, r.top + r.height / 2 - svgRect.top];
+      return [r.left + r.width / 2 - svgRect.left, r.top + r.height / 2 - svgRect.top, r.width];
     });
     const NS = 'http://www.w3.org/2000/svg';
-    const line = document.createElementNS(NS, 'polyline');
-    line.setAttribute('points', pts.map((p) => p.join(',')).join(' '));
-    line.setAttribute('class', 'path-line');
-    svg.appendChild(line);
-    pts.forEach((p, k) => {
+    for (let k = 0; k < centres.length - 1; k++) {
+      const [x1, y1, w1] = centres[k];
+      const [x2, y2, w2] = centres[k + 1];
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len;
+      const uy = dy / len;
+      const inset = 0.34 * Math.min(w1, w2);
+      const line = document.createElementNS(NS, 'line');
+      line.setAttribute('x1', x1 + ux * inset);
+      line.setAttribute('y1', y1 + uy * inset);
+      line.setAttribute('x2', x2 - ux * inset);
+      line.setAttribute('y2', y2 - uy * inset);
+      line.setAttribute('class', 'path-line');
+      svg.appendChild(line);
+    }
+    centres.forEach(([x, y], k) => {
       const tileRect = els.board.children[picked[k]].getBoundingClientRect();
       const step = document.createElementNS(NS, 'g');
       step.setAttribute('class', 'path-step');
@@ -119,9 +152,12 @@ export function createRenderer() {
     });
   }
 
+  window.addEventListener('resize', () => drawPath(lastPicked));
+
   // Paint letters, point values, golden glow, anchor mark and picked state
   // onto the tiles, then redraw the path line over the picked ones.
   function paintBoard(board, picked) {
+    lastPicked = [...picked];
     const tiles = els.board.children;
     for (let i = 0; i < 25; i++) {
       const tile = tiles[i];
@@ -137,6 +173,9 @@ export function createRenderer() {
       tile.classList.toggle('golden', cell.golden);
       tile.classList.toggle('anchored', !!cell.anchored);
       tile.classList.toggle('picked', picked.includes(i));
+      // The wash-zone mark drives the anchor-mode highlight: in anchor
+      // mode the bottom two rows light up and the safe rows dim.
+      tile.classList.toggle('wash-row', i >= WASH_START_INDEX);
       tile.classList.toggle('washed', false);
     }
     drawPath(picked);
@@ -147,11 +186,11 @@ export function createRenderer() {
   // so it stays put while the rest of the row washes out.
   function washFlash(board, done) {
     const tiles = els.board.children;
-    for (let i = 15; i < 25; i++) {
+    for (let i = WASH_START_INDEX; i < CELLS; i++) {
       if (!board.cells[i].anchored) tiles[i].classList.add('washed');
     }
     setTimeout(() => {
-      for (let i = 15; i < 25; i++) tiles[i].classList.remove('washed');
+      for (let i = WASH_START_INDEX; i < CELLS; i++) tiles[i].classList.remove('washed');
       done();
     }, 450);
   }
@@ -179,8 +218,11 @@ export function createRenderer() {
   }
 
   // The word being built, plus its score formula when one applies
-  // (e.g. "SETS  4 x 1.25 = 5"), so the player sees the maths live.
-  function setWordPreview(text, state, formula) {
+  // (e.g. "SETS  4 x 1.25 = 5"), so the player sees the maths live. The
+  // pills say what the word is worth at a glance: the length bonus, the
+  // golden triple, the combo multiplier, a rescue, or that it was already
+  // found (no points for repeats).
+  function setWordPreview(text, state, formula, pills) {
     els.preview.innerHTML = '';
     els.preview.dataset.state = state || '';
     if (!text) {
@@ -196,6 +238,12 @@ export function createRenderer() {
       f.className = 'preview-formula';
       f.textContent = formula;
       els.preview.appendChild(f);
+    }
+    for (const pill of pills || []) {
+      const s = document.createElement('span');
+      s.className = `preview-pill${pill.kind ? ` ${pill.kind}` : ''}`;
+      s.textContent = pill.label;
+      els.preview.appendChild(s);
     }
   }
 
@@ -233,16 +281,24 @@ export function createRenderer() {
     }
     els.foundCount.textContent = String(hud.foundCount);
     // The ANCHOR button shows how many anchor charges are left and is
-    // disabled when there are none: anchoring is earned, not free.
+    // disabled when there are none: anchoring is earned, not free. Only
+    // the count span is rewritten — the button's icon stays put.
     if (els.anchorBtn && typeof hud.anchorCharges === 'number') {
-      els.anchorBtn.textContent = `⚓ ANCHOR ×${hud.anchorCharges}`;
+      if (els.anchorCount) els.anchorCount.textContent = `×${hud.anchorCharges}`;
       els.anchorBtn.disabled = hud.anchorCharges <= 0;
     }
+    // The side column's live legend: the tide countdown and the anchor
+    // bank, so the panel is never a dead void mid-round.
+    if (els.legendTide) els.legendTide.textContent = `${Math.ceil(hud.tideLeft)}s`;
+    if (els.legendAnchors) els.legendAnchors.textContent = String(hud.anchorCharges);
   }
 
-  // Highlight the ANCHOR button while the player is choosing a tile to save.
+  // Highlight the ANCHOR button while the player is choosing a tile to
+  // save, and mark the board: the bottom two rows light up and the safe
+  // rows dim, so the restriction is visible before the player taps.
   function setAnchorMode(on) {
     if (els.anchorBtn) els.anchorBtn.classList.toggle('active', !!on);
+    if (els.board) els.board.classList.toggle('anchor-picking', !!on);
   }
 
   function addFoundWord(word, points) {
@@ -278,8 +334,17 @@ export function createRenderer() {
     els.endWords.textContent = String(stats.words);
     els.endLongest.textContent = stats.longest || '—';
     els.endBest.textContent = stats.best ? `${stats.best.word} (+${stats.best.points})` : '—';
+    if (els.endPersonalBest) els.endPersonalBest.textContent = String(stats.personalBest ?? 0);
+    if (els.endLongestYet) els.endLongestYet.textContent = stats.longestYet || '—';
+    if (els.endRescues) els.endRescues.textContent = String(stats.rescues ?? 0);
+    if (els.endMaxCombo) {
+      els.endMaxCombo.textContent = (stats.maxCombo ?? 0) > 0
+        ? `×${formatMultiplier(comboMultiplier(stats.maxCombo))}`
+        : '—';
+    }
     els.endWordsList.innerHTML = '';
-    for (const entry of stats.found || []) {
+    // Newest first, matching the play screen's found list (which prepends).
+    for (const entry of [...(stats.found || [])].reverse()) {
       const item = document.createElement('li');
       const w = document.createElement('span');
       w.textContent = entry.word;
@@ -294,6 +359,26 @@ export function createRenderer() {
       const item = document.createElement('li');
       item.textContent = 'No words found — the tide was faster this time.';
       els.endWordsList.appendChild(item);
+    }
+    // The words the player missed, best first — a reason to play again.
+    if (els.endMissedList) {
+      els.endMissedList.innerHTML = '';
+      for (const entry of stats.missed || []) {
+        const item = document.createElement('li');
+        const w = document.createElement('span');
+        w.textContent = entry.word;
+        const p = document.createElement('span');
+        p.className = 'pts';
+        p.textContent = `+${entry.points}`;
+        item.appendChild(w);
+        item.appendChild(p);
+        els.endMissedList.appendChild(item);
+      }
+      if ((stats.missed || []).length === 0) {
+        const item = document.createElement('li');
+        item.textContent = 'None — you found every good word on the board.';
+        els.endMissedList.appendChild(item);
+      }
     }
   }
 

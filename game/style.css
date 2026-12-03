@@ -45,7 +45,7 @@ html, body {
   color: #33505e;
 }
 
-.controls { font-size: 14px; color: #33505e; margin: 10px 0 0; }
+.controls { font-size: 14px; color: #33505e; margin: 10px 0 18px; }
 
 /* Start screen: four punchy callouts with custom SVG icons (no OS
    emojis), each one a single rule the eye can catch at a glance. */
@@ -110,12 +110,13 @@ html, body {
 }
 .mini-tile.anchor { background: #fff3c4; box-shadow: 0 0 0 2px #2ec4b6; z-index: 2; }
 .mini-tile.anchor::after {
-  content: "⚓";
+  content: "";
   position: absolute;
-  bottom: 0;
+  bottom: 1px;
   left: 2px;
-  font-size: 9px;
-  line-height: 1;
+  width: 10px;
+  height: 10px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b6e66' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='4.5' r='2'/%3E%3Cpath d='M12 6.5V21'/%3E%3Cpath d='M8 12h8'/%3E%3Cpath d='M5 11a7 7 0 0 0 14 0'/%3E%3Cpath d='M5 11l-2 3'/%3E%3Cpath d='M19 11l2 3'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 .mini-water {
   position: absolute;
@@ -173,6 +174,22 @@ html, body {
   font-weight: 800;
   cursor: pointer;
 }
+/* Mute toggle beside the help button, same sizing; the slash line only
+   shows while the button carries .muted. */
+.mute-btn {
+  width: 52px;
+  border: none;
+  border-radius: 10px;
+  background: #f5b301;
+  color: #3a2a00;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.mute-btn svg { width: 26px; height: 26px; }
+.mute-btn .mute-slash { display: none; }
+.mute-btn.muted .mute-slash { display: block; }
 
 /* ---- tide bar ---- */
 .tide-wrap { margin-bottom: 10px; }
@@ -211,13 +228,30 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 8px 14px;
   font-size: 30px;
   font-weight: 800;
   letter-spacing: 4px;
   color: #0b2a4a;
   margin-bottom: 4px;
 }
+/* Compact pills in the word preview: what the word is worth at a glance
+   — the length bonus, the golden triple, the combo multiplier, a rescue,
+   or that it was already found (no points for repeats). */
+.preview-pill {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #0b2a4a;
+  color: #ffe08a;
+  white-space: nowrap;
+}
+.preview-pill.gold { background: #c98a00; color: #fff; }
+.preview-pill.rescue { background: #2c6ea8; color: #fff; }
+.preview-pill.used { background: #c0392b; color: #fff; }
 /* The live score formula next to the word being built, e.g. "4 x 1.25 = 5". */
 .preview-word { letter-spacing: 4px; }
 .preview-formula {
@@ -292,8 +326,11 @@ html, body {
 .tile.picked {
   background: #2ec4b6;
   color: #fff;
-  box-shadow: 0 3px 0 #1a8a80;
-  transform: scale(1.06);
+  /* A picked tile grows only 2% — the 6px gap stays open, so neighbours
+     never fuse into one teal block — and an inset white ring marks it
+     instead of a big scale jump. */
+  box-shadow: inset 0 0 0 2px #fff, 0 3px 0 #1a8a80;
+  transform: scale(1.02);
 }
 /* Golden tile: deep gold with a dark outline and a x3 badge, so the 3x
    mechanic reads at a glance instead of looking like a pale tile. The
@@ -331,16 +368,17 @@ html, body {
 }
 .tile.anchored:not(.picked):not(.golden) { background: #fff3c4; color: #3a2a00; }
 .tile.anchored::after {
-  content: "⚓";
+  /* The anchor mark is a drawn SVG, not the ⚓ emoji: the emoji renders
+     differently on every OS and can look like a blob. The fluke arc
+     sweeps downward (sweep 0), so it reads as an anchor, not an umbrella. */
+  content: "";
   position: absolute;
   bottom: 1px;
   left: 4px;
-  font-size: 12px;
-  line-height: 1;
-  color: #fff;
-  background: #0b6e66;
+  width: 16px;
+  height: 16px;
+  background: #0b6e66 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='4.5' r='2'/%3E%3Cpath d='M12 6.5V21'/%3E%3Cpath d='M8 12h8'/%3E%3Cpath d='M5 11a7 7 0 0 0 14 0'/%3E%3Cpath d='M5 11l-2 3'/%3E%3Cpath d='M19 11l2 3'/%3E%3C/svg%3E") center / 12px no-repeat;
   border-radius: 4px;
-  padding: 2px 3px;
 }
 .tile.golden.anchored { box-shadow: 0 0 0 3px #2a1e00, 0 0 0 5px #2ec4b6, 0 0 16px rgba(255, 200, 40, 0.9), 0 3px 0 #7a5200; }
 /* Fresh golden tile after a tide: pulse for a second so the move is seen. */
@@ -363,11 +401,11 @@ html, body {
   to { transform: translateY(0); opacity: 1; }
 }
 
-/* The numbered path line joining the picked tiles: an SVG overlay above
-   the board that never takes pointer events. The line is thin and
-   translucent, and the step order lives in small badges tucked into the
-   top-left corner of each picked tile — the letter itself is never
-   covered. */
+/* Anchor mode: the board says which rows can be anchored — the bottom
+   two rows light up with a teal outline and the safe rows dim, so the
+   restriction is visible before the player taps a tile. */
+.board.anchor-picking .tile:not(.wash-row) { opacity: 0.45; }
+.board.anchor-picking .tile.wash-row { outline: 2px solid #2ec4b6; outline-offset: 2px; }
 .path-svg {
   position: absolute;
   inset: 0;
@@ -485,6 +523,28 @@ html, body {
    pressable — anchoring is earned, not free. */
 .action-btn:disabled { opacity: 0.45; cursor: default; }
 .action-btn:disabled:active { transform: none; }
+/* The inline anchor icon inside the ANCHOR button. */
+.anchor-ico { width: 18px; height: 18px; vertical-align: -3px; }
+
+/* Live legend at the top of the side column: the tide countdown and the
+   anchor bank, so the panel is never a dead void mid-round. */
+.legend-wrap {
+  background: #123f63;
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+}
+.legend-wrap h3 { margin: 0 0 6px; color: #bfe3ff; font-size: 14px; letter-spacing: 2px; }
+.legend-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  color: #fff;
+  font-weight: 700;
+  padding: 2px 0;
+}
+.legend-key { color: #7fd4ff; }
+.legend-note { font-size: 12px; color: #bfe3ff; margin: 6px 0 0; line-height: 1.45; }
 
 .found-wrap {
   background: #123f63;
@@ -511,11 +571,20 @@ html, body {
 .found-list li:last-child { border-bottom: none; }
 .found-list .pts { color: #ffe08a; }
 
-.help-panel {
+/* Help backdrop: a full-screen dimmed overlay that blocks pointer events
+   to the board while the help panel is open, so the paused clock cannot
+   be played around. The panel itself sits centred inside it. */
+.help-backdrop {
   position: fixed;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
+  inset: 0;
+  background: rgba(4, 20, 36, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9;
+}
+.help-panel {
+  position: relative;
   width: min(560px, 92vw);
   background: #fff8e2;
   border: 3px solid #e3cd8f;

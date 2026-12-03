@@ -5,6 +5,20 @@
 export const SIZE = 5;
 export const CELLS = SIZE * SIZE;
 
+// The wash zone: the tide washes away the bottom two rows. Every module
+// that talks about "the bottom rows" uses these constants instead of
+// hardcoding 2 / 3 / 15 / 10, so the geometry lives in exactly one place.
+export const WASH_ROWS = 2;
+export const WASH_START_ROW = SIZE - WASH_ROWS; // 3
+export const WASH_START_INDEX = WASH_START_ROW * SIZE; // 15
+export function isInWashZone(index) {
+  return index >= WASH_START_INDEX;
+}
+// Where a tile above the wash zone lands after the tide: two rows down.
+export function shiftIndexAfterTide(index) {
+  return index + WASH_ROWS * SIZE;
+}
+
 // Weighted letter bag, by rough English frequency. Vowels are plentiful so
 // words stay findable; rare letters are scarce.
 const BAG =
@@ -113,13 +127,9 @@ export function rowOf(index) {
   return Math.floor(index / SIZE);
 }
 
-export function colOf(index) {
-  return index % SIZE;
-}
-
 export function isAdjacent(a, b) {
   if (a === b) return false;
-  return Math.abs(rowOf(a) - rowOf(b)) <= 1 && Math.abs(colOf(a) - colOf(b)) <= 1;
+  return Math.abs(rowOf(a) - rowOf(b)) <= 1 && Math.abs((a % SIZE) - (b % SIZE)) <= 1;
 }
 
 // Move the golden glow to a fresh random tile (never the same tile twice).
@@ -143,36 +153,40 @@ export function placeGolden(board, rng, avoidIndex = -1) {
 // The tide: the bottom two rows sink away, every row above falls two steps,
 // and two fresh rows of letters drop in at the top. The golden tile is
 // re-picked afterwards, so it always sits on a letter that is still on the
-// board. An anchored tile (anchorIndex >= 0) keeps its letter in place
-// through the wash: the player chose to save it, so the tide cannot take
-// it. The anchor is consumed by the tide. If the anchored tile was golden,
-// it keeps its golden status: saving the golden letter is the whole point
-// of anchoring it. The fresh board is validated (vowels, duplicates) so a
-// wash can never leave a dead grid behind.
-export function washTide(board, rng, anchorIndex = -1) {
-  const anchoredLetter = anchorIndex >= 0 ? board.cells[anchorIndex].letter : null;
-  const anchoredWasGolden = anchorIndex >= 0 && board.cells[anchorIndex].golden;
+// board. Anchored tiles (a Set of indices, usually 0-2) keep their letters
+// in place through the wash: the player chose to save them, so the tide
+// cannot take them. The anchors are consumed by the tide. If an anchored
+// tile was golden, it keeps its golden status: saving the golden letter is
+// the whole point of anchoring it. An anchor in the top rows rides the fall
+// down two rows and keeps its letter (and its flag) on its own, so only
+// wash-zone anchors need pinning. The fresh board is validated (vowels,
+// duplicates) so a wash can never leave a dead grid behind.
+export function washTide(board, rng, anchorIndices = new Set()) {
+  const anchored = new Map();
+  for (const i of anchorIndices) {
+    anchored.set(i, { letter: board.cells[i].letter, golden: board.cells[i].golden });
+  }
   const prevGolden = board.goldenIndex;
   const next = new Array(CELLS);
   for (let r = 0; r < SIZE; r++) {
     for (let c = 0; c < SIZE; c++) {
-      if (r < 2) next[r * SIZE + c] = { letter: drawLetter(rng), golden: false, anchored: false };
-      else next[r * SIZE + c] = board.cells[(r - 2) * SIZE + c];
+      if (r < WASH_ROWS) next[r * SIZE + c] = { letter: drawLetter(rng), golden: false, anchored: false };
+      else next[r * SIZE + c] = board.cells[(r - WASH_ROWS) * SIZE + c];
     }
   }
   board.cells = next;
   board.goldenIndex = -1;
   placeGolden(board, rng, prevGolden);
-  if (anchorIndex >= 0 && anchoredLetter !== null && anchorIndex >= (SIZE - 2) * SIZE) {
+  for (const [i, saved] of anchored) {
+    if (!isInWashZone(i)) continue;
     // The anchor sat in the washed rows: pin its letter back in place so
-    // the tide cannot take it. An anchor in the top rows rides the fall
-    // down two rows and keeps its letter (and its flag) on its own.
-    board.cells[anchorIndex].letter = anchoredLetter;
-    board.cells[anchorIndex].anchored = true;
-    if (anchoredWasGolden) {
+    // the tide cannot take it.
+    board.cells[i].letter = saved.letter;
+    board.cells[i].anchored = true;
+    if (saved.golden) {
       for (const cell of board.cells) cell.golden = false;
-      board.cells[anchorIndex].golden = true;
-      board.goldenIndex = anchorIndex;
+      board.cells[i].golden = true;
+      board.goldenIndex = i;
     }
   }
   fixBoard(board, rng);
@@ -182,16 +196,11 @@ export function washTide(board, rng, anchorIndex = -1) {
 // words). The golden and anchored tiles are never redealt, so the golden
 // index stays valid. The board is re-validated after the redeal.
 export function redealTopRows(board, rng) {
-  for (let i = 0; i < 2 * SIZE; i++) {
+  for (let i = 0; i < WASH_ROWS * SIZE; i++) {
     if (board.cells[i].golden || board.cells[i].anchored) continue;
     board.cells[i] = { letter: drawLetter(rng), golden: false, anchored: false };
   }
   fixBoard(board, rng);
-}
-
-// Clear every anchor flag (called once the tide has consumed the anchor).
-export function clearAnchors(board) {
-  for (const cell of board.cells) cell.anchored = false;
 }
 
 // Find a playable word on the board (depth-first, for the screenshot shot

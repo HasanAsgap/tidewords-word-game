@@ -5,7 +5,7 @@
 // pick and submit words, anchor tiles, and read the board without owning
 // any game state themselves.
 
-import { findWordOnBoard, rowOf } from './board.js';
+import { findWordOnBoard, isInWashZone, WASH_START_INDEX, CELLS } from './board.js';
 
 // Stage a deterministic state for a screenshot: start a seeded game, play
 // TWO real words back to back (so the combo meter and COMBO badge show),
@@ -33,7 +33,7 @@ export function stagePlayShot(api) {
       // try a 5+ letter word (long words are rescue words wherever they
       // sit). Either one earns an anchor charge, so the anchor button
       // still shows a charge after the staging anchors a tile.
-      for (let tile = 20; tile <= 24 && !path; tile++) {
+      for (let tile = WASH_START_INDEX; tile < CELLS && !path; tile++) {
         path = findWordOnBoard(board, wordSet, 4, staged, tile, 7);
       }
       if (!path) path = findWordOnBoard(board, wordSet, 5, staged, -1, 7);
@@ -53,7 +53,7 @@ export function stagePlayShot(api) {
   }
   // Anchor the golden tile when it sits in the washed rows; otherwise
   // anchor the first tile of the bottom row, so the anchor badge shows.
-  const anchorTarget = rowOf(board.goldenIndex) >= 3 ? board.goldenIndex : 20;
+  const anchorTarget = isInWashZone(board.goldenIndex) ? board.goldenIndex : WASH_START_INDEX;
   api.anchorTile(anchorTarget);
   api.setTideLeft(4);
   api.refreshHud();

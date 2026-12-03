@@ -3,6 +3,16 @@
 // network. Silent until the player first interacts with the page.
 
 let ctx = null;
+let muted = false; // the mute toggle beside the help button silences all blips
+
+export function toggleMute() {
+  muted = !muted;
+  return muted;
+}
+
+export function isMuted() {
+  return muted;
+}
 
 export function ensureAudio() {
   if (!ctx) {
@@ -17,7 +27,7 @@ export function ensureAudio() {
 }
 
 function tone(freq, durationSeconds, type = 'sine', volume = 0.07) {
-  if (!ctx) return;
+  if (!ctx || muted) return;
   try {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();

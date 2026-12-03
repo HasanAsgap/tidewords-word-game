@@ -15,7 +15,7 @@
 
 export function attachInput(callbacks) {
   let dragging = false;
-  let dragTiles = 0; // distinct tiles entered during this drag
+  let dragTiles = new Set(); // distinct tiles entered during this drag
   let lastTile = -1;
 
   // The tile under the pointer, but only when the pointer is inside the
@@ -36,10 +36,13 @@ export function attachInput(callbacks) {
 
   function onDown(index, event) {
     event.preventDefault();
-    dragging = true;
-    dragTiles = 1;
     lastTile = index;
-    callbacks.pick(index, 'start');
+    // pick() returns false when the tap was consumed (anchor mode) or
+    // blocked: no drag starts from it, so a slight pointer drift after
+    // anchoring can never start selecting letters.
+    const ok = callbacks.pick(index, 'start');
+    dragging = ok !== false;
+    dragTiles = dragging ? new Set([index]) : new Set();
   }
 
   function onMove(event) {
@@ -47,7 +50,7 @@ export function attachInput(callbacks) {
     const index = tileAt(event.clientX, event.clientY);
     if (index >= 0 && index !== lastTile) {
       lastTile = index;
-      dragTiles++;
+      dragTiles.add(index);
       callbacks.pick(index, 'drag');
     }
   }
@@ -55,7 +58,7 @@ export function attachInput(callbacks) {
   function onUp(index, event) {
     if (dragging) {
       dragging = false;
-      callbacks.endPick(dragTiles);
+      callbacks.endPick(dragTiles.size);
     }
   }
 
@@ -77,7 +80,7 @@ export function attachInput(callbacks) {
   function onDocumentUp() {
     if (!dragging) return;
     dragging = false;
-    callbacks.endPick(dragTiles);
+    callbacks.endPick(dragTiles.size);
   }
 
   document.addEventListener('keydown', onKey);
