@@ -1,20 +1,23 @@
 // TIDEWORDS — main loop and game state.
 // One job: wire everything together. Screens (start / playing / ended), the
-// 2-minute timer, the 15-second tide, picking and submitting words, and the
-// ?shot= modes that stage screenshots.
+// 2-minute timer, the 15-second tide, picking and submitting words, anchor
+// charges and tide-rescue rewards. Screenshot staging lives in staging.js.
 
 import { makeRng, seedFromUrl } from './random.js';
 import { loadWordSet, isWord } from './words.js';
 import { createBoard, washTide, redealTopRows, clearAnchors, isAdjacent, findWordOnBoard, rowOf } from './board.js';
 import { createTide, tickTide, tideUrgent, tideEnterUrgent, tideFraction } from './tide.js';
-import { scoreBreakdown, formatMultiplier } from './scoring.js';
+import { scoreBreakdown, formatMultiplier, comboMultiplier } from './scoring.js';
 import { createRenderer } from './render.js';
 import { attachInput } from './input.js';
 import { ensureAudio, playPick, playValid, playInvalid, playTide, playWarning, playEnd } from './audio.js';
+import { stagePlayShot, stageEndShot } from './staging.js';
 
 const GAME_SECONDS = 120;
 const TIDE_SECONDS = 15;
 const COMBO_WINDOW_SECONDS = 5;
+const TIDE_PUSHBACK_SECONDS = 3; // a rescue word pushes the tide back this far
+const MAX_ANCHOR_CHARGES = 2; // a player can bank at most two anchors
 
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
@@ -33,8 +36,13 @@ let timeLeft = GAME_SECONDS;
 let found = [];
 let foundWords = new Set();
 let chain = 0;
-let lastSubmitAt = 0;
-let comboDeadline = 0; // seconds (Date.now()/1000) until the combo window closes
+// The combo window is a single paused-aware countdown, not a wall-clock
+// deadline: it only drains inside tick(), and tick() returns early while
+// the game is paused (help open, tide animating), so opening help can
+// never silently kill a combo, and there is no second wall-clock value
+// (lastSubmitAt) to drift out of sync with it. 0 means the window is shut.
+let comboLeft = 0;
+let anchorCharges = 1; // one free anchor to start; more are earned, never free
 let longest = '';
 let best = null;
 let clockId = null;
@@ -42,7 +50,6 @@ let tideAnimating = false;
 let anchorIndex = -1; // the tile locked against the next tide, or -1
 let anchorMode = false; // true while the player is choosing a tile to anchor
 let helpOpen = false; // true while the help panel is open: the clock pauses
-let helpOpenedAt = 0; // wall seconds when the help panel was opened
 
 // Stop the 2-minute clock for good. Called when the game ends so the timer
 // cannot keep ticking in the background, and when a new game starts.
@@ -62,16 +69,22 @@ function usesGolden() {
   return picked.includes(board.goldenIndex);
 }
 
-// The chain the next submit would build: a word within 5 seconds of the
-// last one continues the chain, so the preview can show the live formula.
+// The chain the next submit would build: a word while the combo window
+// is still open continues the chain, so the preview can show the live
+// formula. 0 means the next word starts a fresh chain.
 function prospectiveChain() {
-  const now = Date.now() / 1000;
-  return now - lastSubmitAt <= COMBO_WINDOW_SECONDS && found.length > 0 ? chain + 1 : 0;
+  return comboLeft > 0 && found.length > 0 ? chain + 1 : 0;
+}
+
+// The picked tiles' letters, in order — scoring reads tiles, not
+// characters, so the Qu tile scores 10 (not Q 10 + U 1 = 11).
+function pickedLetters() {
+  return picked.map((i) => board.cells[i].letter);
 }
 
 function previewFormula(word) {
   if (!word) return '';
-  return scoreBreakdown(word, usesGolden(), prospectiveChain()).formula;
+  return scoreBreakdown(word, usesGolden(), prospectiveChain(), pickedLetters()).formula;
 }
 
 function refreshPreview() {
@@ -95,7 +108,7 @@ function countWords(boardToCheck, minLen, maxCount) {
 }
 
 function refreshHud() {
-  const now = Date.now() / 1000;
+  const pc = prospectiveChain();
   renderer.setHud({
     score,
     timeLeft,
@@ -104,9 +117,14 @@ function refreshHud() {
     tideFrac: tide ? tideFraction(tide) : 1,
     tideUrgent: tide ? tideUrgent(tide) : false,
     combo: chain,
-    comboLeft: Math.max(0, comboDeadline - now),
+    // The badge shows the ACTUAL multiplier the next word would get
+    // (e.g. "COMBO x1.5"), the same number the preview formula shows —
+    // never the chain count dressed up as a multiplier.
+    comboLabel: pc > 0 ? `COMBO ×${formatMultiplier(comboMultiplier(pc))}` : '',
+    comboLeft,
     comboTotal: COMBO_WINDOW_SECONDS,
     foundCount: found.length,
+    anchorCharges,
   });
 }
 
@@ -121,30 +139,41 @@ function clearPick(silent = false) {
 
 // Open or close the help panel. The clock (and the tide, and the combo
 // window) pauses while it is open, so reading the rules never costs time.
+// The pause is enforced by tick() returning early while helpOpen is true,
+// so there is nothing to shift or resync when the panel closes: the
+// comboLeft countdown simply does not drain while the player is reading.
 function setHelpOpen(open) {
   if (open === helpOpen) return;
-  const now = Date.now() / 1000;
-  if (open) {
-    helpOpen = true;
-    helpOpenedAt = now;
-  } else {
-    helpOpen = false;
-    if (comboDeadline > 0) comboDeadline += now - helpOpenedAt;
-  }
+  helpOpen = open;
   renderer.setHelp(open);
+}
+
+// A "rescue word" is one that fights the tide: 5+ letters, or any word
+// using a tile in the bottom two rows (the rows the tide washes away).
+// Spelling one pushes the tide back and earns an anchor charge, so play
+// — not the clock — decides how long a letter survives.
+function isRescueWord(word, indices) {
+  return word.length >= 5 || indices.some((i) => rowOf(i) >= 3);
 }
 
 // Lock one letter against the next tide: the tide becomes a decision
 // (which letter is worth saving?) instead of a random wipe. The anchor is
-// consumed by the tide it survives. Only the bottom two rows can be
-// anchored: they are the rows the tide actually washes away, so anchoring
-// a safe top-row letter would be a false promise.
+// consumed by the tide it survives, and it COSTS one anchor charge — a
+// charge is earned by spelling a rescue word, and every game starts with
+// exactly one. Only the bottom two rows can be anchored: they are the
+// rows the tide actually washes away, so anchoring a safe top-row letter
+// would be a false promise.
 function anchorTile(index) {
   if (state !== 'playing' || gameOver) return;
   if (rowOf(index) < 3) {
     renderer.setNote('Anchor only saves letters in the bottom two rows — the tide only washes those away.');
     return;
   }
+  if (anchorCharges <= 0) {
+    renderer.setNote('No anchor charges left — spell a rescue word (5+ letters, or a word using the bottom rows) to earn one.');
+    return;
+  }
+  anchorCharges -= 1;
   clearAnchors(board);
   board.cells[index].anchored = true;
   anchorIndex = index;
@@ -154,10 +183,15 @@ function anchorTile(index) {
   renderer.setNote(
     `⚓ "${board.cells[index].letter}" is anchored — it survives the next tide.`,
   );
+  refreshHud();
 }
 
 function toggleAnchorMode() {
   if (state !== 'playing' || gameOver) return;
+  if (!anchorMode && anchorCharges <= 0) {
+    renderer.setNote('No anchor charges left — spell a rescue word (5+ letters, or a word using the bottom rows) to earn one.');
+    return;
+  }
   anchorMode = !anchorMode;
   renderer.setAnchorMode(anchorMode);
   if (anchorMode) {
@@ -245,13 +279,14 @@ function submitWord() {
     }, 900);
     return;
   }
-  const now = Date.now() / 1000;
-  const quick = now - lastSubmitAt <= COMBO_WINDOW_SECONDS && found.length > 0;
+  // A quick word (while the combo window is open) extends the chain; a
+  // slow one restarts it. Either way the submit opens a fresh 5-second
+  // combo window, counted down by tick(), not by the wall clock.
+  const quick = comboLeft > 0 && found.length > 0;
   chain = quick ? chain + 1 : 0;
-  lastSubmitAt = now;
-  // Every word opens a fresh 5-second combo window; the meter drains from here.
-  comboDeadline = now + COMBO_WINDOW_SECONDS;
-  const breakdown = scoreBreakdown(word, usesGolden(), chain);
+  comboLeft = COMBO_WINDOW_SECONDS;
+  const rescue = isRescueWord(word, picked);
+  const breakdown = scoreBreakdown(word, usesGolden(), chain, pickedLetters());
   const points = breakdown.points;
   score += points;
   found.push({ word, points });
@@ -261,11 +296,23 @@ function submitWord() {
   renderer.addFoundWord(word, points);
   renderer.floatPoints(`+${points}`);
   renderer.setWordPreview(word, 'valid', breakdown.formula);
-  renderer.setNote(
-    chain > 0
-      ? `Combo x${formatMultiplier(breakdown.comboMult)}! Another word within ${COMBO_WINDOW_SECONDS}s keeps the chain going.`
-      : 'Nice! Find another word before the tide comes in.',
-  );
+  // A rescue word fights the tide: it pushes the tide back 3 seconds and
+  // earns an anchor charge (up to the 2-charge bank), so the player who
+  // spells well gets to decide which letters live.
+  let note;
+  if (rescue) {
+    tide.left = Math.min(tide.left + TIDE_PUSHBACK_SECONDS, TIDE_SECONDS);
+    const before = anchorCharges;
+    anchorCharges = Math.min(anchorCharges + 1, MAX_ANCHOR_CHARGES);
+    const gain = anchorCharges > before ? ' +1 anchor charge' : ' (anchor bank full)';
+    note = `🌊 TIDE RESCUE! The tide is pushed back ${TIDE_PUSHBACK_SECONDS}s${gain}.`;
+    if (chain > 0) note += ` Combo ×${formatMultiplier(breakdown.comboMult)}!`;
+  } else if (chain > 0) {
+    note = `Combo ×${formatMultiplier(breakdown.comboMult)}! Another word within ${COMBO_WINDOW_SECONDS}s keeps the chain going.`;
+  } else {
+    note = 'Nice! Find another word before the tide comes in.';
+  }
+  renderer.setNote(note);
   playValid();
   picked = [];
   renderer.paintBoard(board, picked);
@@ -279,6 +326,7 @@ function doTide() {
   // A word that touched the washed rows is broken and cleared. The
   // anchored tile, if it was picked, stays where it is.
   const hadPick = picked.length > 0;
+  const wordBefore = hadPick ? currentWord() : '';
   let pickSurvives = false;
   if (hadPick) {
     const mapped = [];
@@ -301,6 +349,20 @@ function doTide() {
     for (let attempt = 0; attempt < 3 && countWords(board, 4, 3) < 3; attempt++) {
       redealTopRows(board, rng);
     }
+    // The wash and the redeal can rewrite a tile the surviving pick was
+    // standing on (a picked tile mapping onto the anchored tile, or a
+    // tile redrawn by the board fixer). If the word no longer reads the
+    // same, the pick is broken and must be cancelled — otherwise the
+    // player is holding a word that silently mutated.
+    if (pickSurvives && hadPick) {
+      const wordAfter = picked.map((i) => board.cells[i].letter.toUpperCase()).join('');
+      if (wordAfter !== wordBefore) {
+        picked = [];
+        pickSurvives = false;
+        renderer.setWordPreview('', '');
+        renderer.setNote('The tide washed your letters away — pick a fresh word! New golden letter on the board.');
+      }
+    }
     renderer.paintBoard(board, picked);
     renderer.dropIn(board);
     if (pickSurvives) refreshPreview();
@@ -319,6 +381,10 @@ function doTide() {
       }, 1200);
     }
   });
+  // The wash ends any anchor-mode selection: a tap after the wash must
+  // pick a letter, not silently anchor one the player did not mean to.
+  anchorMode = false;
+  renderer.setAnchorMode(false);
   renderer.setWordPreview('', '');
   renderer.setNote(
     pickSurvives
@@ -344,9 +410,17 @@ function tick() {
   if (state !== 'playing') return;
   // The clock freezes while the tide animation runs, so the wash never
   // eats into the player's remaining time, and while the help panel is
-  // open, so reading the rules never costs time.
+  // open, so reading the rules never costs time. The combo window is
+  // counted down here too, so it freezes with the same pause — there is
+  // exactly one countdown, and it is paused-aware by construction.
   if (tideAnimating || helpOpen) return;
   timeLeft -= 0.1;
+  if (comboLeft > 0) {
+    comboLeft = Math.max(0, comboLeft - 0.1);
+    // The moment the window shuts, the chain is gone: the badge never
+    // stays frozen on screen after the bar disappears.
+    if (comboLeft <= 0) chain = 0;
+  }
   if (timeLeft <= 0) {
     timeLeft = 0;
     refreshHud();
@@ -373,8 +447,8 @@ function startGame(gameSeed) {
   found = [];
   foundWords = new Set();
   chain = 0;
-  lastSubmitAt = 0;
-  comboDeadline = 0;
+  comboLeft = 0;
+  anchorCharges = 1; // every game starts with exactly one anchor charge
   longest = '';
   best = null;
   tideAnimating = false;
@@ -395,73 +469,24 @@ function startGame(gameSeed) {
   clockId = setInterval(tick, 100);
 }
 
-// Stage a deterministic state for a screenshot: start a seeded game, play
-// TWO real words back to back (so the combo meter and COMBO badge show),
-// then leave a 4-5 letter word ACTIVELY SELECTED through the golden tile
-// (so the path line, the picked tiles and the golden x3 badge all show),
-// anchor a bottom-row tile (the golden one when it sits in the washed
-// rows), and leave the tide in its 5-second warning zone (so the countdown
-// and the water line show).
-function stagePlayShot() {
-  startGame(seed);
-  timeLeft = 96;
-  const staged = new Set();
-  for (let n = 0; n < 2; n++) {
-    const path = findWordOnBoard(board, wordSet, 4, staged, -1, 7);
-    if (!path) break;
-    staged.add(path.map((i) => board.cells[i].letter.toLowerCase()).join(''));
-    for (const index of path) pickTile(index, 'shot');
-    submitWord();
-  }
-  // Leave a 4-5 letter word selected through the golden tile (fall back to
-  // any 4-5 letter word when no word runs through it).
-  let selected = findWordOnBoard(board, wordSet, 4, staged, board.goldenIndex, 5);
-  if (!selected) selected = findWordOnBoard(board, wordSet, 4, staged, -1, 5);
-  if (selected) {
-    for (const index of selected) pickTile(index, 'shot');
-  }
-  // Anchor the golden tile when it sits in the washed rows; otherwise
-  // anchor the first tile of the bottom row, so the anchor badge shows.
-  const anchorTarget = rowOf(board.goldenIndex) >= 3 ? board.goldenIndex : 20;
-  anchorTile(anchorTarget);
-  tide.left = 4;
-  refreshHud();
-}
-
-// Stage the end screen: play SEVEN different real words of 4-7 letters,
-// the first one through the golden tile (so the end screen shows a
-// golden-tripled word), then run the clock out. Three-letter filler can
-// never be the best word of this round.
-function stageEndShot() {
-  startGame(seed);
-  let played = 0;
-  const staged = new Set();
-  const step = () => {
-    if (played >= 7 || state !== 'playing') {
-      timeLeft = 0;
-      refreshHud();
-      endGame();
-      return;
-    }
-    let path = null;
-    if (played === 0) {
-      path = findWordOnBoard(board, wordSet, 4, staged, board.goldenIndex, 7);
-    }
-    if (!path) path = findWordOnBoard(board, wordSet, 4, staged, -1, 7);
-    if (!path) {
-      timeLeft = 0;
-      refreshHud();
-      endGame();
-      return;
-    }
-    staged.add(path.map((i) => board.cells[i].letter.toLowerCase()).join(''));
-    for (const index of path) pickTile(index, 'shot');
-    submitWord();
-    played++;
-    setTimeout(step, 120);
-  };
-  setTimeout(step, 120);
-}
+// The staging API: the small surface staging.js needs to stage a
+// screenshot (start games, pick and submit words, anchor tiles, read the
+// board) without owning any game state. The staging functions live in
+// staging.js; main.js stays focused on game state.
+const stagingApi = {
+  seed,
+  startGame,
+  pickTile,
+  submitWord,
+  anchorTile,
+  endGame,
+  refreshHud,
+  getBoard: () => board,
+  getWordSet: () => wordSet,
+  getState: () => state,
+  setTimeLeft: (n) => { timeLeft = n; },
+  setTideLeft: (n) => { if (tide) tide.left = n; },
+};
 
 async function init() {
   renderer = createRenderer();
@@ -476,6 +501,16 @@ async function init() {
     endPick,
     submit: submitWord,
     clear: () => clearPick(),
+    // Escape unwinds one layer at a time: close help first, then cancel
+    // anchor mode, and only then clear the pick.
+    cancel: () => {
+      if (helpOpen) setHelpOpen(false);
+      else if (anchorMode) {
+        anchorMode = false;
+        renderer.setAnchorMode(false);
+        renderer.setNote('');
+      } else clearPick();
+    },
   }).tileHandlers);
   renderer.paintBoard(board, picked);
   renderer.setWordPreview('', '');
@@ -500,8 +535,8 @@ async function init() {
   document.getElementById('btn-clear').addEventListener('click', () => clearPick());
   document.getElementById('btn-anchor').addEventListener('click', toggleAnchorMode);
 
-  if (shot === 'play') stagePlayShot();
-  else if (shot === 'end') stageEndShot();
+  if (shot === 'play') stagePlayShot(stagingApi);
+  else if (shot === 'end') stageEndShot(stagingApi);
 
   // A small handle for automated playtesting (not part of the game UI).
   // The board is an array of tile letters (25 entries; a Qu tile is one
@@ -519,8 +554,9 @@ async function init() {
       golden: board.goldenIndex,
       anchor: anchorIndex,
       anchorMode,
+      anchorCharges,
       chain,
-      comboLeft: Math.max(0, comboDeadline - Date.now() / 1000),
+      comboLeft,
     }),
     startGame,
     submitWord,

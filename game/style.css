@@ -45,59 +45,89 @@ html, body {
   color: #33505e;
 }
 
-.howto {
+.controls { font-size: 14px; color: #33505e; margin: 10px 0 0; }
+
+/* Start screen: four punchy callouts with custom SVG icons (no OS
+   emojis), each one a single rule the eye can catch at a glance. */
+.callouts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 16px;
   text-align: left;
+}
+.callout {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
   background: #fff8e2;
   border: 2px solid #e3cd8f;
   border-radius: 12px;
-  padding: 12px 18px;
-  margin-bottom: 20px;
-}
-.howto h2 { margin: 4px 0 8px; font-size: 19px; color: #0b2a4a; }
-.howto ol { margin: 0; padding-left: 8px; font-size: 15px; line-height: 1.55; list-style: none; }
-.howto li { margin-bottom: 6px; }
-.rule-icon { display: inline-block; width: 1.5em; text-align: center; margin-right: 2px; }
-.controls { font-size: 14px; color: #33505e; margin: 10px 0 0; }
-
-/* Golden legend on the start screen: a sample golden tile + the 3x rule. */
-.golden-legend {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  text-align: left;
-  background: #fff3c4;
-  border: 2px solid #c98a00;
-  border-radius: 12px;
-  padding: 10px 14px;
-  margin-bottom: 20px;
-  font-size: 15px;
-  line-height: 1.45;
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 1.4;
   color: #3a2a00;
 }
-.golden-sample {
+.callout svg { flex: none; width: 26px; height: 26px; margin-top: 1px; }
+.callout strong { display: block; color: #0b2a4a; font-size: 15px; }
+
+/* Start screen: a small live preview of the grid — a golden tile, an
+   anchored tile, and the rising waterline — so the cover shows the game
+   itself, not only a wall of text. */
+.mini-grid {
   position: relative;
-  flex: none;
-  width: 44px;
-  height: 44px;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  width: 210px;
+  margin: 0 auto 18px;
+  padding: 6px;
+  background: #123f63;
+  border: 3px solid #2c6ea8;
+  border-radius: 12px;
+}
+.mini-tile {
+  aspect-ratio: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 10px;
-  background: #e8a100;
-  color: #2a1e00;
-  font-size: 26px;
+  border-radius: 6px;
+  background: #fff8e2;
+  color: #0b2a4a;
+  font-size: 16px;
   font-weight: 800;
-  box-shadow: 0 0 0 3px #2a1e00, 0 3px 0 #7a5200;
+  position: relative;
 }
-/* The x3 badge on the legend's sample tile, matching the board. */
-.golden-sample::after {
+.mini-tile.gold { background: #e8a100; color: #2a1e00; box-shadow: 0 0 0 2px #2a1e00; }
+.mini-tile.gold::after {
   content: "×3";
   position: absolute;
-  top: 2px;
-  right: 5px;
-  font-size: 11px;
+  top: 0;
+  right: 3px;
+  font-size: 8px;
   font-weight: 800;
   color: #2a1e00;
+}
+.mini-tile.anchor { background: #fff3c4; box-shadow: 0 0 0 2px #2ec4b6; z-index: 2; }
+.mini-tile.anchor::after {
+  content: "⚓";
+  position: absolute;
+  bottom: 0;
+  left: 2px;
+  font-size: 9px;
+  line-height: 1;
+}
+.mini-water {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  height: calc(40% - 4px);
+  border-radius: 0 0 8px 8px;
+  border-top: 2px solid #bfe9ff;
+  background: linear-gradient(180deg, rgba(55, 182, 255, 0.18), rgba(55, 182, 255, 0.5));
+  pointer-events: none;
+  z-index: 1;
 }
 
 .big-btn {
@@ -207,9 +237,12 @@ html, body {
 .word-note { min-height: 20px; font-size: 14px; color: #bfe3ff; text-align: center; margin-bottom: 8px; }
 
 /* ---- board ---- */
-.game-layout { display: flex; gap: 12px; align-items: flex-start; }
+/* The board and the word list sit side by side; the word list stretches
+   to the same height as the board column, and its list scrolls, so no
+   found word is ever silently deleted. */
+.game-layout { display: flex; gap: 12px; align-items: stretch; }
 .board-col { flex: 1; min-width: 0; }
-.side-col { width: 220px; flex: none; }
+.side-col { width: 220px; flex: none; display: flex; flex-direction: column; }
 #board-wrap { position: relative; }
 .board {
   display: grid;
@@ -288,8 +321,15 @@ html, body {
 /* Anchored tile: the letter the player saved from the next tide. A small
    anchor badge in the corner plus a blue ring, so it reads at a glance.
    The badge is a dark pill with white text, so it stays high-contrast on
-   a cream, teal or gold tile alike. */
-.tile.anchored { box-shadow: 0 0 0 3px #2ec4b6, 0 3px 0 #1a8a80; }
+   a cream, teal or gold tile alike. The anchored tile sits above the
+   waterline (z-index 3, same as the golden tile) with a dry cream face,
+   so the saved letter visibly stands above the rising water instead of
+   being tinted blue under it. */
+.tile.anchored {
+  box-shadow: 0 0 0 3px #2ec4b6, 0 3px 0 #1a8a80;
+  z-index: 3;
+}
+.tile.anchored:not(.picked):not(.golden) { background: #fff3c4; color: #3a2a00; }
 .tile.anchored::after {
   content: "⚓";
   position: absolute;
@@ -324,7 +364,10 @@ html, body {
 }
 
 /* The numbered path line joining the picked tiles: an SVG overlay above
-   the board that never takes pointer events. */
+   the board that never takes pointer events. The line is thin and
+   translucent, and the step order lives in small badges tucked into the
+   top-left corner of each picked tile — the letter itself is never
+   covered. */
 .path-svg {
   position: absolute;
   inset: 0;
@@ -336,25 +379,28 @@ html, body {
 .path-line {
   fill: none;
   stroke: #fff;
-  stroke-width: 4;
+  stroke-width: 3;
   stroke-linejoin: round;
   stroke-linecap: round;
-  opacity: 0.9;
+  opacity: 0.45;
 }
-.path-dot { fill: #0b2a4a; stroke: #fff; stroke-width: 2; }
-.path-num { fill: #fff; font-size: 11px; font-weight: 800; text-anchor: middle; }
+.path-step-dot { fill: #0b2a4a; stroke: #fff; stroke-width: 1.5; }
+.path-step-num { fill: #fff; font-size: 9px; font-weight: 800; text-anchor: middle; }
 
 /* Water line: while the tide is in its 5-second warning zone, a rising band
    of sea covers the bottom two rows of the board, so the wash is visible on
    the grid itself instead of only in the label above it. The top edge is a
-   row of wave crests that slides sideways, so the water reads as moving. */
+   row of wave crests that slides sideways, so the water reads as moving.
+   The height is two rows (40%) minus the 12 px the crest needs to sit in
+   the gap between Row 3 and Row 4, so the crests never clip Row 3's point
+   values and the anchored tile in Row 4 stays dry. */
 .waterline {
   display: none;
   position: absolute;
   left: 11px;
   right: 11px;
   bottom: 11px;
-  height: 40%;
+  height: calc(40% - 12px);
   pointer-events: none;
   border-radius: 0 0 10px 10px;
   border-top: 3px solid #bfe9ff;
@@ -435,15 +481,23 @@ html, body {
 .action-btn:active { transform: translateY(2px); }
 /* Anchor button while the player is choosing a tile to save. */
 .action-btn.active { background: #f5b301; color: #3a2a00; box-shadow: 0 0 0 3px #ffe08a; }
+/* Anchor button with no charges left: muted, and it does not look
+   pressable — anchoring is earned, not free. */
+.action-btn:disabled { opacity: 0.45; cursor: default; }
+.action-btn:disabled:active { transform: none; }
 
 .found-wrap {
   background: #123f63;
   border-radius: 12px;
   padding: 10px 14px;
   min-height: 120px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 .found-wrap h3 { margin: 0 0 6px; color: #bfe3ff; font-size: 14px; letter-spacing: 2px; }
-.found-list { list-style: none; margin: 0; padding: 0; }
+.found-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
 .found-list li {
   display: flex;
   justify-content: space-between;

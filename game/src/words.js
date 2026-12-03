@@ -10,7 +10,10 @@ export async function loadWordSet() {
   const set = new Set();
   for (const line of text.split('\n')) {
     const word = line.trim().toLowerCase();
-    if (word.length >= 3 && word.length <= 8) set.add(word);
+    // Words up to 15 letters: a 5x5 grid can hold a long snake, and a
+    // clever long find should count. The list itself is curated common
+    // words (no proper nouns), so a long word is a real word.
+    if (word.length >= 3 && word.length <= 15) set.add(word);
   }
   cached = set;
   return set;

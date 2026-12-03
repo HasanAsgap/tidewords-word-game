@@ -14,23 +14,33 @@
     <div class="panel start-panel">
       <h1 class="title">TIDE<span class="gold-text">WORDS</span></h1>
       <p class="tagline">Spell words from the letter grid — before the tide washes them away.</p>
-      <div class="golden-legend">
-        <span class="golden-sample" aria-hidden="true">G</span>
-        <span><strong>GOLDEN LETTER = 3&times;</strong> — a word using the golden tile scores triple. Watch for the new one after every tide.</span>
+      <div class="mini-grid" aria-hidden="true">
+        <span class="mini-tile">S</span><span class="mini-tile">E</span><span class="mini-tile">A</span><span class="mini-tile">T</span><span class="mini-tile">I</span>
+        <span class="mini-tile">R</span><span class="mini-tile gold">G</span><span class="mini-tile">O</span><span class="mini-tile">L</span><span class="mini-tile">D</span>
+        <span class="mini-tile">W</span><span class="mini-tile">A</span><span class="mini-tile">V</span><span class="mini-tile">E</span><span class="mini-tile">S</span>
+        <span class="mini-tile">F</span><span class="mini-tile">L</span><span class="mini-tile">O</span><span class="mini-tile">O</span><span class="mini-tile">D</span>
+        <span class="mini-tile anchor">T</span><span class="mini-tile">I</span><span class="mini-tile">D</span><span class="mini-tile">E</span><span class="mini-tile">S</span>
+        <span class="mini-water"></span>
       </div>
-      <div class="howto">
-        <h2>How to play</h2>
-        <ol>
-          <li><span class="rule-icon" aria-hidden="true">✋</span>Drag or tap touching letters — spell a 3+ letter word.</li>
-          <li><span class="rule-icon" aria-hidden="true">✅</span>SUBMIT or release a 3+ drag to score. Each tile shows its points; 5+ letter words score double.</li>
-          <li><span class="rule-icon" aria-hidden="true">🌊</span>Every 15s the tide washes the bottom two rows away.</li>
-          <li><span class="rule-icon" aria-hidden="true">✨</span>Golden letter triples a word. A new one comes each tide.</li>
-          <li><span class="rule-icon" aria-hidden="true">⚡</span>A word within 5s multiplies the next one (&times;1.25, &times;1.5&hellip;).</li>
-          <li><span class="rule-icon" aria-hidden="true">⚓</span>ANCHOR, then tap a letter in the bottom two rows, to save it from the tide.</li>
-          <li><span class="rule-icon" aria-hidden="true">⏱</span>2 minutes. Score as much as you can.</li>
-        </ol>
-        <p class="controls"><strong>Controls:</strong> mouse or touch to pick &middot; Enter to submit &middot; Esc to clear.</p>
+      <div class="callouts">
+        <div class="callout">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#0b6e66" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-6-6-6"/><path d="M12 19h8"/></svg>
+          <span><strong>Spell words</strong>Drag or tap touching letters. Each tile prints its points; 5+ letter words score double.</span>
+        </div>
+        <div class="callout">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#2c6ea8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12c2.5-2.5 5-2.5 7.5 0s5 2.5 7.5 0 4-2 5-1"/><path d="M2 17c2.5-2.5 5-2.5 7.5 0s5 2.5 7.5 0 4-2 5-1"/><path d="M2 7c2.5-2.5 5-2.5 7.5 0s5 2.5 7.5 0 4-2 5-1"/></svg>
+          <span><strong>Fight the tide</strong>Every 15s the tide washes the bottom two rows away. A rescue word (5+ letters, or one using the bottom rows) pushes it back 3s.</span>
+        </div>
+        <div class="callout">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#c98a00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 7.7l5.4-.8z"/></svg>
+          <span><strong>Golden letter = 3&times;</strong>A word using the golden tile scores triple. A new one comes after every tide.</span>
+        </div>
+        <div class="callout">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#0b6e66" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18"/><path d="M5 10a7 7 0 0 1 14 0"/><path d="M5 10l-2 3"/><path d="M19 10l2 3"/></svg>
+          <span><strong>Anchor what matters</strong>You start with 1 anchor charge. Rescue words earn more. Anchor, then tap a bottom-row letter to save it.</span>
+        </div>
       </div>
+      <p class="controls"><strong>Controls:</strong> mouse or touch to pick &middot; Enter to submit &middot; Esc to close help, then clear. Words within 5s build a combo up to &times;2. You have 2 minutes.</p>
       <button id="btn-play" class="big-btn" type="button">PLAY</button>
     </div>
   </section>
@@ -73,7 +83,7 @@
     </div>
     <div id="help-panel" class="help-panel hidden">
       <h2>How to play</h2>
-      <p>Pick touching letters to spell words of 3+ letters, then SUBMIT — or just release a drag of 3+ letters. Every tile prints its point value in the corner: rare letters pay more, and words of 5+ letters score double. Every 15 seconds the tide washes the bottom two rows away and fresh letters drop in. The golden letter triples a word. Words within 5 seconds of each other build a combo multiplier (&times;1.25, &times;1.5, &times;1.75&hellip;). ANCHOR, then tap a letter in the bottom two rows, to save it from the next tide. You have 2 minutes. The clock pauses while this panel is open.</p>
+      <p>Pick touching letters to spell words of 3+ letters, then SUBMIT — or just release a drag of 3+ letters. Every tile prints its point value in the corner: rare letters pay more, and words of 5+ letters score double. Every 15 seconds the tide washes the bottom two rows away and fresh letters drop in. <strong>Fight it back:</strong> a rescue word — 5+ letters, or any word using a tile in the bottom two rows — pushes the tide back 3 seconds and earns an anchor charge. The golden letter triples a word. Words within 5 seconds of each other build a combo multiplier (&times;1.25, &times;1.5, &times;1.75, up to &times;2). ANCHOR costs one charge (you start with 1); tap a letter in the bottom two rows to save it from the next tide. You have 2 minutes. The clock pauses while this panel is open.</p>
       <button id="btn-close-help" class="action-btn" type="button">GOT IT</button>
     </div>
   </section>

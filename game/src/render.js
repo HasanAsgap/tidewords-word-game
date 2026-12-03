@@ -77,9 +77,13 @@ export function createRenderer() {
     }
   }
 
-  // Draw the numbered path line that joins the picked tiles, so a zigzag
-  // word reads at a glance. The overlay sits above the board and never
-  // takes pointer events.
+  // Draw the path that joins the picked tiles, so a zigzag word reads at
+  // a glance. The overlay sits above the board and never takes pointer
+  // events. The line is thin and translucent and the step order lives in
+  // small badges tucked into the top-left corner of each picked tile
+  // (opposite the x3 badge top-right and the point pip bottom-right), so
+  // the letter itself is never covered: an opaque dot dead-centre over a
+  // tile hides the very letter the player is spelling.
   function drawPath(picked) {
     const svg = els.pathSvg;
     if (!svg) return;
@@ -96,18 +100,22 @@ export function createRenderer() {
     line.setAttribute('class', 'path-line');
     svg.appendChild(line);
     pts.forEach((p, k) => {
-      const dot = document.createElementNS(NS, 'circle');
-      dot.setAttribute('cx', p[0]);
-      dot.setAttribute('cy', p[1]);
-      dot.setAttribute('r', 10);
-      dot.setAttribute('class', 'path-dot');
-      svg.appendChild(dot);
+      const tileRect = els.board.children[picked[k]].getBoundingClientRect();
+      const step = document.createElementNS(NS, 'g');
+      step.setAttribute('class', 'path-step');
+      const badge = document.createElementNS(NS, 'circle');
+      badge.setAttribute('cx', tileRect.left - svgRect.left + 11);
+      badge.setAttribute('cy', tileRect.top - svgRect.top + 11);
+      badge.setAttribute('r', 8);
+      badge.setAttribute('class', 'path-step-dot');
+      step.appendChild(badge);
       const num = document.createElementNS(NS, 'text');
-      num.setAttribute('x', p[0]);
-      num.setAttribute('y', p[1] + 4);
-      num.setAttribute('class', 'path-num');
+      num.setAttribute('x', tileRect.left - svgRect.left + 11);
+      num.setAttribute('y', tileRect.top - svgRect.top + 14);
+      num.setAttribute('class', 'path-step-num');
       num.textContent = String(k + 1);
-      svg.appendChild(num);
+      step.appendChild(num);
+      svg.appendChild(step);
     });
   }
 
@@ -211,7 +219,11 @@ export function createRenderer() {
     // urgent, so the wash is visible on the board itself, not just in the
     // label above it.
     if (els.boardWrap) els.boardWrap.classList.toggle('tide-urgent', hud.tideUrgent);
-    els.combo.textContent = hud.combo > 0 ? `COMBO x${hud.combo + 1}` : '';
+    // The combo badge shows the ACTUAL multiplier the next word would
+    // get (e.g. "COMBO x1.5"), passed in from the game as comboLabel —
+    // formatting the chain count as a multiplier ("COMBO x2" when the
+    // formula says x1.5) is a contradiction on the same screen.
+    els.combo.textContent = hud.comboLabel || '';
     // The combo meter drains over the 5-second combo window after each
     // word, so the player can see how long the chain stays open.
     if (els.comboMeter && els.comboFill) {
@@ -220,6 +232,12 @@ export function createRenderer() {
       els.comboFill.style.width = `${Math.round(left * 100)}%`;
     }
     els.foundCount.textContent = String(hud.foundCount);
+    // The ANCHOR button shows how many anchor charges are left and is
+    // disabled when there are none: anchoring is earned, not free.
+    if (els.anchorBtn && typeof hud.anchorCharges === 'number') {
+      els.anchorBtn.textContent = `⚓ ANCHOR ×${hud.anchorCharges}`;
+      els.anchorBtn.disabled = hud.anchorCharges <= 0;
+    }
   }
 
   // Highlight the ANCHOR button while the player is choosing a tile to save.
@@ -238,9 +256,8 @@ export function createRenderer() {
     item.appendChild(w);
     item.appendChild(p);
     els.foundList.prepend(item);
-    while (els.foundList.children.length > 8) {
-      els.foundList.removeChild(els.foundList.lastChild);
-    }
+    // Every word stays listed: the panel scrolls instead of silently
+    // deleting words past 8, so the player can see the whole round.
   }
 
   function clearFound() {

@@ -16,18 +16,27 @@ export function letterValue(ch) {
   return LETTER_VALUES[ch] ?? 1;
 }
 
-export function wordBase(word) {
+export function wordBase(tiles) {
+  // tiles is an array of tile letters, e.g. ['S','I','R','E'] or
+  // ['Qu','I','N','T']. Scoring by tile (not by character) is what makes
+  // the Qu tile worth 10: spelling it as "QU" and looping per character
+  // would score Q (10) + U (1) = 11, contradicting the 10 printed on the
+  // tile. Callers pass the picked tiles; a plain word string still works
+  // (it is split into its characters) for unit tests.
+  const list = Array.isArray(tiles) ? tiles : String(tiles).split('');
   let base = 0;
-  for (const ch of word) base += letterValue(ch);
+  for (const ch of list) base += letterValue(ch);
   return base;
 }
 
 // Chain multiplier: a word within 5 seconds of the last one multiplies the
-// whole word (x1.25, x1.5, x1.75, x2, ...) instead of adding flat points,
-// so a real, longer word always outscores 3-letter filler. chain is how
-// many quick words in a row (0 for the first word, 1 for the second, ...).
+// whole word (x1.25, x1.5, x1.75, x2) instead of adding flat points, so a
+// real, longer word always outscores 3-letter filler. chain is how many
+// quick words in a row (0 for the first word, 1 for the second, ...).
+// Capped at x2.0: without a cap, rapid 3-letter spamming on one static
+// cluster could farm x2.5 and beyond, rewarding speed over wordplay.
 export function comboMultiplier(chain) {
-  return 1 + 0.25 * Math.max(0, chain);
+  return 1 + 0.25 * Math.min(Math.max(0, chain), 4);
 }
 
 export function formatMultiplier(mult) {
@@ -36,8 +45,10 @@ export function formatMultiplier(mult) {
 
 // The full score breakdown for a word. Returns the base, each multiplier,
 // the points, and the formula text the preview shows, e.g. "4 x 2 x 3 = 24".
-export function scoreBreakdown(word, usesGolden, chain) {
-  const base = wordBase(word);
+// tiles is the picked tile letters (so a Qu tile scores 10, not 11); it
+// defaults to the word's characters when not given.
+export function scoreBreakdown(word, usesGolden, chain, tiles) {
+  const base = wordBase(tiles ?? word);
   const lengthMult = word.length >= 5 ? 2 : 1;
   const goldenMult = usesGolden ? 3 : 1;
   const comboMult = comboMultiplier(chain);
@@ -50,6 +61,6 @@ export function scoreBreakdown(word, usesGolden, chain) {
   return { base, lengthMult, goldenMult, comboMult, points, formula };
 }
 
-export function scoreWord(word, usesGolden, chain = 0) {
-  return scoreBreakdown(word, usesGolden, chain).points;
+export function scoreWord(word, usesGolden, chain = 0, tiles) {
+  return scoreBreakdown(word, usesGolden, chain, tiles).points;
 }

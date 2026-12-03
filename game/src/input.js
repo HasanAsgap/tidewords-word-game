@@ -62,9 +62,15 @@ export function attachInput(callbacks) {
   function onKey(event) {
     if (event.key === 'Enter') {
       callbacks.submit();
-    } else if (event.key === 'Escape' || event.key === 'Backspace') {
+    } else if (event.key === 'Escape') {
+      // Escape unwinds one layer at a time: it closes the help panel
+      // first, then cancels anchor mode, and only then clears the pick —
+      // pressing it with help open must never wipe the word underneath.
+      if (typeof callbacks.cancel === 'function') callbacks.cancel();
+      else callbacks.clear();
+    } else if (event.key === 'Backspace') {
       callbacks.clear();
-      if (event.key === 'Backspace') event.preventDefault();
+      event.preventDefault();
     }
   }
 
