@@ -9,6 +9,8 @@ export function createRenderer() {
     game: $('screen-game'),
     end: $('screen-end'),
     board: $('board'),
+    boardWrap: $('board-wrap'),
+    waterline: $('waterline'),
     preview: $('word-preview'),
     note: $('word-note'),
     score: $('score'),
@@ -16,6 +18,9 @@ export function createRenderer() {
     tideFill: $('tide-fill'),
     tideLabel: $('tide-label'),
     combo: $('combo'),
+    comboMeter: $('combo-meter'),
+    comboFill: $('combo-fill'),
+    anchorBtn: $('btn-anchor'),
     foundList: $('found-list'),
     foundCount: $('found-count'),
     help: $('help-panel'),
@@ -52,7 +57,7 @@ export function createRenderer() {
     }
   }
 
-  // Paint letters, golden glow and picked state onto the tiles.
+  // Paint letters, golden glow, anchor mark and picked state onto the tiles.
   function paintBoard(board, picked) {
     const tiles = els.board.children;
     for (let i = 0; i < 25; i++) {
@@ -60,6 +65,7 @@ export function createRenderer() {
       const cell = board.cells[i];
       tile.textContent = cell.letter;
       tile.classList.toggle('golden', cell.golden);
+      tile.classList.toggle('anchored', !!cell.anchored);
       tile.classList.toggle('picked', picked.includes(i));
       tile.classList.toggle('washed', false);
     }
@@ -105,8 +111,24 @@ export function createRenderer() {
       ? `TIDE IN ${Math.ceil(hud.tideLeft)}s!`
       : `Next tide in ${Math.ceil(hud.tideLeft)}s`;
     els.tideLabel.classList.toggle('countdown', hud.tideUrgent);
+    // The water line rises over the bottom two rows while the tide is
+    // urgent, so the wash is visible on the board itself, not just in the
+    // label above it.
+    if (els.boardWrap) els.boardWrap.classList.toggle('tide-urgent', hud.tideUrgent);
     els.combo.textContent = hud.combo > 0 ? `COMBO x${hud.combo + 1}` : '';
+    // The combo meter drains over the 5-second combo window after each
+    // word, so the player can see how long the chain stays open.
+    if (els.comboMeter && els.comboFill) {
+      const left = Math.max(0, Math.min(1, (hud.comboLeft ?? 0) / (hud.comboTotal || 5)));
+      els.comboMeter.classList.toggle('hidden', left <= 0);
+      els.comboFill.style.width = `${Math.round(left * 100)}%`;
+    }
     els.foundCount.textContent = String(hud.foundCount);
+  }
+
+  // Highlight the ANCHOR button while the player is choosing a tile to save.
+  function setAnchorMode(on) {
+    if (els.anchorBtn) els.anchorBtn.classList.toggle('active', !!on);
   }
 
   function addFoundWord(word, points) {
@@ -172,6 +194,7 @@ export function createRenderer() {
     setWordPreview,
     setNote,
     setHud,
+    setAnchorMode,
     addFoundWord,
     clearFound,
     floatPoints,

@@ -5,7 +5,7 @@
 
 import { makeRng, seedFromUrl } from './random.js';
 import { loadWordSet, isWord } from './words.js';
-import { createBoard, washTide, isAdjacent, findWordOnBoard, SIZE } from './board.js';
+import { createBoard, washTide, clearAnchors, isAdjacent, findWordOnBoard, SIZE } from './board.js';
 import { createTide, resetTide, tickTide, tideUrgent, tideEnterUrgent } from './tide.js';
 import { scoreWord, comboBonus } from './scoring.js';
 import { createRenderer } from './render.js';
@@ -23,6 +23,7 @@ const seed = seedFromUrl();
 let wordSet = null;
 let renderer = null;
 let state = 'loading'; // loading | start | playing | ended
+let gameOver = false; // true once the game has ended: input is blocked
 let board = null;
 let rng = null;
 let tide = null;
@@ -33,10 +34,22 @@ let found = [];
 let foundWords = new Set();
 let chain = 0;
 let lastSubmitAt = 0;
+let comboDeadline = 0; // seconds (Date.now()/1000) until the combo window closes
 let longest = '';
 let best = null;
 let clockId = null;
 let tideAnimating = false;
+let anchorIndex = -1; // the tile locked against the next tide, or -1
+let anchorMode = false; // true while the player is choosing a tile to anchor
+
+// Stop the 2-minute clock for good. Called when the game ends so the timer
+// cannot keep ticking in the background, and when a new game starts.
+function stopTimer() {
+  if (clockId !== null) {
+    clearInterval(clockId);
+    clockId = null;
+  }
+}
 
 function currentWord() {
   return picked.map((i) => board.cells[i].letter).join('');
@@ -47,6 +60,7 @@ function usesGolden() {
 }
 
 function refreshHud() {
+  const now = Date.now() / 1000;
   renderer.setHud({
     score,
     timeLeft,
@@ -54,6 +68,8 @@ function refreshHud() {
     tideTotal: TIDE_SECONDS,
     tideUrgent: tide ? tideUrgent(tide) : false,
     combo: chain,
+    comboLeft: Math.max(0, comboDeadline - now),
+    comboTotal: COMBO_WINDOW_SECONDS,
     foundCount: found.length,
   });
 }
@@ -67,9 +83,42 @@ function clearPick(silent = false) {
   }
 }
 
+// Lock one letter against the next tide: the tide becomes a decision
+// (which letter is worth saving?) instead of a random wipe. The anchor is
+// consumed by the tide it survives.
+function anchorTile(index) {
+  if (state !== 'playing' || gameOver) return;
+  clearAnchors(board);
+  board.cells[index].anchored = true;
+  anchorIndex = index;
+  anchorMode = false;
+  renderer.setAnchorMode(false);
+  renderer.paintBoard(board, picked);
+  renderer.setNote(
+    `⚓ "${board.cells[index].letter}" is anchored — it survives the next tide.`,
+  );
+}
+
+function toggleAnchorMode() {
+  if (state !== 'playing' || gameOver) return;
+  anchorMode = !anchorMode;
+  renderer.setAnchorMode(anchorMode);
+  if (anchorMode) {
+    renderer.setNote('Tap a letter to anchor it — it survives the next tide.');
+  } else {
+    renderer.setNote('');
+  }
+}
+
 function pickTile(index, kind) {
-  if (state !== 'playing') return;
+  if (state !== 'playing' || gameOver) return;
   ensureAudio();
+  // Anchor mode: tapping a tile locks it against the next tide instead of
+  // picking a letter. One letter per tide; tapping another tile moves it.
+  if (anchorMode) {
+    anchorTile(index);
+    return;
+  }
   const at = picked.indexOf(index);
   if (at >= 0) {
     // Dragging over a tile that is already picked does nothing: without this
@@ -92,7 +141,7 @@ function pickTile(index, kind) {
 }
 
 function submitWord() {
-  if (state !== 'playing') return;
+  if (state !== 'playing' || gameOver) return;
   const word = currentWord();
   if (picked.length < 3) {
     renderer.setNote('Too short — words need 3 or more letters.');
@@ -130,6 +179,8 @@ function submitWord() {
   const quick = now - lastSubmitAt <= COMBO_WINDOW_SECONDS && found.length > 0;
   chain = quick ? chain + 1 : 0;
   lastSubmitAt = now;
+  // Every word opens a fresh 5-second combo window; the meter drains from here.
+  comboDeadline = now + COMBO_WINDOW_SECONDS;
   const points = scoreWord(word, usesGolden()) + comboBonus(chain);
   score += points;
   found.push({ word, points });
@@ -154,27 +205,41 @@ function doTide() {
   playTide();
   const hadPick = picked.length > 0;
   picked = [];
+  const savedAnchor = anchorIndex;
+  const savedLetter = savedAnchor >= 0 ? board.cells[savedAnchor].letter : null;
   tideAnimating = true;
   renderer.washFlash(() => {
-    washTide(board, rng);
+    washTide(board, rng, savedAnchor);
     renderer.paintBoard(board, picked);
     tideAnimating = false;
     renderer.pulseGolden(board.goldenIndex);
+    // The anchor is consumed by the tide it survived: clear it a moment
+    // later, once the player has seen the saved letter stay put. Only
+    // clear when no newer anchor was placed in the meantime.
+    if (savedAnchor >= 0) {
+      anchorIndex = -1;
+      setTimeout(() => {
+        if (board && anchorIndex === -1) {
+          clearAnchors(board);
+          renderer.paintBoard(board, picked);
+        }
+      }, 1200);
+    }
   });
   renderer.setWordPreview('', '');
   renderer.setNote(
     hadPick
       ? 'The tide washed your letters away — pick a fresh word! New golden letter on the board.'
-      : 'The tide washed in — fresh letters on top! New golden letter on the board.',
+      : savedAnchor >= 0
+        ? `The tide washed in — your anchored "${savedLetter}" survived! New golden letter on the board.`
+        : 'The tide washed in — fresh letters on top! New golden letter on the board.',
   );
 }
 
 function endGame() {
   state = 'ended';
-  if (clockId !== null) {
-    clearInterval(clockId);
-    clockId = null;
-  }
+  gameOver = true;
+  stopTimer();
   playEnd();
   renderer.fillEndStats({ score, words: found.length, longest, best, found });
   renderer.showScreen('end');
@@ -208,9 +273,14 @@ function startGame(gameSeed) {
   foundWords = new Set();
   chain = 0;
   lastSubmitAt = 0;
+  comboDeadline = 0;
   longest = '';
   best = null;
   tideAnimating = false;
+  anchorIndex = -1;
+  anchorMode = false;
+  gameOver = false;
+  renderer.setAnchorMode(false);
   renderer.clearFound();
   renderer.paintBoard(board, picked);
   renderer.setWordPreview('', '');
@@ -219,21 +289,28 @@ function startGame(gameSeed) {
   renderer.showScreen('game');
   state = 'playing';
   refreshHud();
-  if (clockId !== null) clearInterval(clockId);
+  stopTimer();
   clockId = setInterval(tick, 100);
 }
 
 // Stage a deterministic state for a screenshot: start a seeded game, play
-// one real word, and leave its feedback on screen.
+// TWO real words back to back (so the combo meter and COMBO badge show),
+// anchor the golden letter (so the anchor mark shows), and leave the tide
+// in its 5-second warning zone (so the countdown and the water line show).
 function stagePlayShot() {
   startGame(seed);
   timeLeft = 96;
-  tide.left = 7;
+  const staged = new Set();
+  for (let n = 0; n < 2; n++) {
+    const path = findWordOnBoard(board, wordSet, 3, staged);
+    if (!path) break;
+    staged.add(path.map((i) => board.cells[i].letter).join('').toLowerCase());
+    for (const index of path) pickTile(index, 'shot');
+    submitWord();
+  }
+  anchorTile(board.goldenIndex);
+  tide.left = 4;
   refreshHud();
-  const path = findWordOnBoard(board, wordSet, 4) ?? findWordOnBoard(board, wordSet, 3);
-  if (!path) return;
-  for (const index of path) pickTile(index, 'shot');
-  submitWord();
 }
 
 // Stage the end screen: play three DIFFERENT real words, then run the clock out.
@@ -275,6 +352,7 @@ async function init() {
   renderer.buildBoard(attachInput({
     pick: pickTile,
     endPick: () => {},
+    cancelPick: () => clearPick(),
     submit: submitWord,
     clear: () => clearPick(),
   }).tileHandlers);
@@ -299,6 +377,7 @@ async function init() {
   });
   document.getElementById('btn-submit').addEventListener('click', submitWord);
   document.getElementById('btn-clear').addEventListener('click', () => clearPick());
+  document.getElementById('btn-anchor').addEventListener('click', toggleAnchorMode);
 
   if (shot === 'play') stagePlayShot();
   else if (shot === 'end') stageEndShot();
@@ -307,6 +386,7 @@ async function init() {
   window.__tidewords = {
     getState: () => ({
       state,
+      gameOver,
       score,
       timeLeft: Math.round(timeLeft),
       tideLeft: tide ? Math.round(tide.left) : 0,
@@ -314,10 +394,17 @@ async function init() {
       picked: [...picked],
       board: board.cells.map((c) => c.letter).join(''),
       golden: board.goldenIndex,
+      anchor: anchorIndex,
+      anchorMode,
+      chain,
+      comboLeft: Math.max(0, comboDeadline - Date.now() / 1000),
     }),
     startGame,
     submitWord,
     pickTile,
+    anchorTile,
+    toggleAnchorMode,
+    stopTimer,
   };
 }
 

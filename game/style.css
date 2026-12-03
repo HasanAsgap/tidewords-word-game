@@ -54,8 +54,9 @@ html, body {
   margin-bottom: 20px;
 }
 .howto h2 { margin: 4px 0 8px; font-size: 19px; color: #0b2a4a; }
-.howto ol { margin: 0; padding-left: 22px; font-size: 15px; line-height: 1.55; }
+.howto ol { margin: 0; padding-left: 8px; font-size: 15px; line-height: 1.55; list-style: none; }
 .howto li { margin-bottom: 6px; }
+.rule-icon { display: inline-block; width: 1.5em; text-align: center; margin-right: 2px; }
 .controls { font-size: 14px; color: #33505e; margin: 10px 0 0; }
 
 /* Golden legend on the start screen: a sample golden tile + the 3x rule. */
@@ -239,6 +240,19 @@ html, body {
   color: #2a1e00;
 }
 .tile.golden.picked { background: #ffcf3d; }
+/* Anchored tile: the letter the player saved from the next tide. A small
+   anchor badge in the corner plus a blue ring, so it reads at a glance. */
+.tile.anchored { box-shadow: 0 0 0 3px #2ec4b6, 0 3px 0 #1a8a80; }
+.tile.anchored::after {
+  content: "⚓";
+  position: absolute;
+  bottom: 1px;
+  left: 4px;
+  font-size: 12px;
+  line-height: 1;
+  color: #0b6e66;
+}
+.tile.golden.anchored { box-shadow: 0 0 0 3px #2a1e00, 0 0 0 5px #2ec4b6, 0 0 16px rgba(255, 200, 40, 0.9), 0 3px 0 #7a5200; }
 /* Fresh golden tile after a tide: pulse for a second so the move is seen. */
 .tile.golden-new { animation: goldpulse 1s ease; }
 @keyframes goldpulse {
@@ -250,6 +264,28 @@ html, body {
 @keyframes wash {
   0% { transform: translateY(0); opacity: 1; }
   100% { transform: translateY(46px); opacity: 0; }
+}
+
+/* Water line: while the tide is in its 5-second warning zone, a rising band
+   of sea covers the bottom two rows of the board, so the wash is visible on
+   the grid itself instead of only in the label above it. */
+.waterline {
+  display: none;
+  position: absolute;
+  left: 11px;
+  right: 11px;
+  bottom: 11px;
+  height: 40%;
+  pointer-events: none;
+  border-radius: 0 0 10px 10px;
+  border-top: 3px solid #bfe9ff;
+  background: linear-gradient(180deg, rgba(55, 182, 255, 0.18), rgba(55, 182, 255, 0.5));
+  z-index: 2;
+}
+#board-wrap.tide-urgent .waterline { display: block; animation: waterRise 0.6s ease; }
+@keyframes waterRise {
+  from { transform: translateY(18px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
 }
 
 #float-layer { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
@@ -271,6 +307,21 @@ html, body {
 
 .combo-line { min-height: 24px; text-align: center; margin-top: 6px; }
 .combo { font-size: 16px; font-weight: 800; color: #ffe08a; letter-spacing: 1px; }
+/* Combo meter: a thin bar under the score that drains over the 5-second
+   combo window, so the player can see how long the chain stays open. */
+.combo-meter {
+  height: 6px;
+  margin: 4px auto 0;
+  max-width: 240px;
+  background: #123f63;
+  border-radius: 999px;
+  overflow: hidden;
+}
+.combo-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #f5b301, #ffe08a);
+  transition: width 0.1s linear;
+}
 
 .actions { display: flex; gap: 10px; margin-top: 4px; }
 .action-btn {
@@ -287,6 +338,8 @@ html, body {
 }
 .action-btn.primary { background: #2ec4b6; color: #fff; }
 .action-btn:active { transform: translateY(2px); }
+/* Anchor button while the player is choosing a tile to save. */
+.action-btn.active { background: #f5b301; color: #3a2a00; box-shadow: 0 0 0 3px #ffe08a; }
 
 .found-wrap {
   background: #123f63;

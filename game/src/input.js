@@ -7,8 +7,10 @@
 // (document.elementFromPoint) on every pointer move. It deliberately does
 // NOT use pointer capture: once a tile captures the pointer, Chromium
 // retargets every later pointer event to that tile, so dragging across tiles
-// stops working. A document-level pointerup ends a drag even if the pointer
-// is released off the board.
+// stops working. A document-level pointerup finalises a drag even if the
+// pointer is released off the board, and a pointerleave on the board cancels
+// a drag that wanders off the grid, so a mouse drag can never strand a
+// half-picked word on screen.
 
 export function attachInput(callbacks) {
   let dragging = false;
@@ -41,6 +43,14 @@ export function attachInput(callbacks) {
     }
   }
 
+  // A drag that leaves the board is cancelled outright: the half-picked
+  // word is cleared instead of sitting stranded on screen.
+  function onLeave(event) {
+    if (!dragging) return;
+    dragging = false;
+    if (callbacks.cancelPick) callbacks.cancelPick();
+  }
+
   function onKey(event) {
     if (event.key === 'Enter') {
       callbacks.submit();
@@ -50,17 +60,25 @@ export function attachInput(callbacks) {
     }
   }
 
+  function onDocumentUp() {
+    if (!dragging) return;
+    dragging = false;
+    callbacks.endPick();
+  }
+
   document.addEventListener('keydown', onKey);
   document.addEventListener('pointermove', onMove);
-  document.addEventListener('pointerup', () => {
-    dragging = false;
-  });
+  document.addEventListener('pointerup', onDocumentUp);
+  const boardEl = document.getElementById('board');
+  if (boardEl) boardEl.addEventListener('pointerleave', onLeave);
 
   return {
     tileHandlers: { down: onDown, up: onUp },
     detach() {
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('pointermove', onMove);
+      document.removeEventListener('pointerup', onDocumentUp);
+      if (boardEl) boardEl.removeEventListener('pointerleave', onLeave);
     },
   };
 }

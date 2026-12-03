@@ -14,21 +14,22 @@
     <div class="panel start-panel">
       <h1 class="title">TIDE<span class="gold-text">WORDS</span></h1>
       <p class="tagline">Spell words from the letter grid — before the tide washes them away.</p>
-      <div class="howto">
-        <h2>How to play</h2>
-        <ol>
-          <li><strong>Pick letters</strong> — click or drag across touching letters (any direction) to spell a word of 3 or more letters.</li>
-          <li><strong>Submit</strong> — press SUBMIT or Enter. Real words score points; rare letters are worth more, words of 5+ letters score double.</li>
-          <li><strong>Mind the tide</strong> — every 15 seconds the tide washes in: the bottom two rows sink away and fresh letters drop from the top. Finish your word first!</li>
-          <li><strong>Chase gold</strong> — the glowing golden letter triples a word's score. A new one appears after every tide.</li>
-          <li><strong>Keep the chain</strong> — submit another word within 5 seconds for a combo bonus.</li>
-          <li><strong>2 minutes</strong> — score as much as you can before the clock runs out.</li>
-        </ol>
-        <p class="controls"><strong>Controls:</strong> mouse click or drag to pick letters &middot; Enter to submit &middot; Esc / Backspace to clear.</p>
-      </div>
       <div class="golden-legend">
         <span class="golden-sample" aria-hidden="true">G</span>
         <span><strong>GOLDEN LETTER = 3&times;</strong> — a word using the golden tile scores triple. Watch for the new one after every tide.</span>
+      </div>
+      <div class="howto">
+        <h2>How to play</h2>
+        <ol>
+          <li><span class="rule-icon" aria-hidden="true">✋</span>Drag or tap touching letters — spell a 3+ letter word.</li>
+          <li><span class="rule-icon" aria-hidden="true">✅</span>SUBMIT or Enter to score. Rare and long words pay more.</li>
+          <li><span class="rule-icon" aria-hidden="true">🌊</span>Every 15s the tide washes the bottom two rows away.</li>
+          <li><span class="rule-icon" aria-hidden="true">✨</span>Golden letter triples a word. A new one comes each tide.</li>
+          <li><span class="rule-icon" aria-hidden="true">⚡</span>A word within 5s earns a combo bonus.</li>
+          <li><span class="rule-icon" aria-hidden="true">⚓</span>ANCHOR, then tap a tile, to save one letter from the tide.</li>
+          <li><span class="rule-icon" aria-hidden="true">⏱</span>2 minutes. Score as much as you can.</li>
+        </ol>
+        <p class="controls"><strong>Controls:</strong> mouse or touch to pick &middot; Enter to submit &middot; Esc to clear.</p>
       </div>
       <button id="btn-play" class="big-btn" type="button">PLAY</button>
     </div>
@@ -52,11 +53,13 @@
       <div class="board-col">
         <div id="board-wrap">
           <div id="board" class="board"></div>
+          <div id="waterline" class="waterline" aria-hidden="true"></div>
           <div id="float-layer"></div>
         </div>
-        <div class="combo-line"><span id="combo" class="combo"></span></div>
+        <div class="combo-line"><span id="combo" class="combo"></span><div id="combo-meter" class="combo-meter hidden"><div id="combo-fill" class="combo-fill"></div></div></div>
         <div class="actions">
           <button id="btn-clear" class="action-btn" type="button">CLEAR</button>
+          <button id="btn-anchor" class="action-btn" type="button">⚓ ANCHOR</button>
           <button id="btn-submit" class="action-btn primary" type="button">SUBMIT</button>
         </div>
       </div>

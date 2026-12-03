@@ -42,7 +42,7 @@ export function drawLetter(rng) {
 export function createBoard(rng) {
   const cells = [];
   for (let i = 0; i < CELLS; i++) {
-    cells.push({ letter: drawLetter(rng), golden: false });
+    cells.push({ letter: drawLetter(rng), golden: false, anchored: false });
   }
   const board = { cells, goldenIndex: -1 };
   placeGolden(board, rng);
@@ -80,23 +80,38 @@ export function placeGolden(board, rng) {
 // The tide: the bottom two rows sink away, every row above falls two steps,
 // and two fresh rows of letters drop in at the top. Returns the indices that
 // left. The golden tile is re-picked afterwards, so it always sits on a
-// letter that is still on the board.
-export function washTide(board, rng) {
+// letter that is still on the board. An anchored tile (anchorIndex >= 0)
+// keeps its letter in place through the wash: the player chose to save it,
+// so the tide cannot take it. The anchor is consumed by the tide.
+export function washTide(board, rng, anchorIndex = -1) {
   const gone = [];
   for (let r = SIZE - 2; r < SIZE; r++) {
     for (let c = 0; c < SIZE; c++) gone.push(r * SIZE + c);
   }
+  const anchoredLetter = anchorIndex >= 0 ? board.cells[anchorIndex].letter : null;
   const next = new Array(CELLS);
   for (let r = 0; r < SIZE; r++) {
     for (let c = 0; c < SIZE; c++) {
-      if (r < 2) next[r * SIZE + c] = { letter: drawLetter(rng), golden: false };
+      if (r < 2) next[r * SIZE + c] = { letter: drawLetter(rng), golden: false, anchored: false };
       else next[r * SIZE + c] = board.cells[(r - 2) * SIZE + c];
     }
   }
   board.cells = next;
   board.goldenIndex = -1;
   placeGolden(board, rng);
+  if (anchorIndex >= 0 && anchoredLetter !== null && anchorIndex >= (SIZE - 2) * SIZE) {
+    // The anchor sat in the washed rows: pin its letter back in place so
+    // the tide cannot take it. An anchor in the top rows rides the fall
+    // down two rows and keeps its letter (and its flag) on its own.
+    board.cells[anchorIndex].letter = anchoredLetter;
+    board.cells[anchorIndex].anchored = true;
+  }
   return gone;
+}
+
+// Clear every anchor flag (called once the tide has consumed the anchor).
+export function clearAnchors(board) {
+  for (const cell of board.cells) cell.anchored = false;
 }
 
 // Find a playable word on the board (depth-first, for the screenshot shot
