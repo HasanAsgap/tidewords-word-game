@@ -79,14 +79,23 @@ const RARE_LETTERS = new Set(['Qu', 'Z', 'J', 'X']);
 // Redraws offending tiles (never the golden or anchored one) until the
 // board passes, or 20 passes have run. Called after a fresh deal and after
 // every tide wash, so a clumpy draw can never reach the player.
-export function fixBoard(board, rng) {
+//
+// mutableIndices (optional): when given, ONLY those tiles may be redrawn.
+// turnOverTiles passes the tiles a word just spent, so a board-guard
+// redraw can never silently swap a letter on a tile the player did not
+// use — a player planning their next combo word must not have a letter
+// changed under their eyes with no animation. A guard that cannot be
+// satisfied inside the mutable set simply leaves the board as it is.
+export function fixBoard(board, rng, mutableIndices = null) {
+  const mutable = mutableIndices ? new Set(mutableIndices) : null;
+  const canChange = (i) => !mutable || mutable.has(i);
   for (let pass = 0; pass < 20; pass++) {
     let changed = false;
     const vowels = board.cells.filter((c) => isVowelTile(c.letter)).length;
     if (vowels < 8) {
       const cons = board.cells
         .map((c, i) => i)
-        .filter((i) => !isVowelTile(board.cells[i].letter) && !board.cells[i].anchored && !board.cells[i].golden);
+        .filter((i) => !isVowelTile(board.cells[i].letter) && !board.cells[i].anchored && !board.cells[i].golden && canChange(i));
       if (cons.length > 0) {
         board.cells[cons[rng.int(cons.length)]].letter = drawVowel(rng);
         changed = true;
@@ -101,7 +110,7 @@ export function fixBoard(board, rng) {
       rareCounts[letter] = (rareCounts[letter] || 0) + 1;
       // A second Qu/Z/J/X, or a fourth rare tile of any kind, is redrawn:
       // the board never hands the player a lucky jackpot of rare letters.
-      if ((rareCounts[letter] > 1 || rareTotal > 3) && !board.cells[i].anchored && !board.cells[i].golden) {
+      if ((rareCounts[letter] > 1 || rareTotal > 3) && !board.cells[i].anchored && !board.cells[i].golden && canChange(i)) {
         board.cells[i].letter = drawLetter(rng);
         changed = true;
       }
@@ -112,7 +121,7 @@ export function fixBoard(board, rng) {
         const i = r * SIZE + c;
         const letter = board.cells[i].letter;
         seen[letter] = (seen[letter] || 0) + 1;
-        if (seen[letter] > 2 && !board.cells[i].anchored && !board.cells[i].golden) {
+        if (seen[letter] > 2 && !board.cells[i].anchored && !board.cells[i].golden && canChange(i)) {
           board.cells[i].letter = drawLetter(rng);
           changed = true;
         }
@@ -122,7 +131,7 @@ export function fixBoard(board, rng) {
     for (let i = 0; i < CELLS; i++) {
       const letter = board.cells[i].letter;
       counts[letter] = (counts[letter] || 0) + 1;
-      if (counts[letter] > 5 && !board.cells[i].anchored && !board.cells[i].golden) {
+      if (counts[letter] > 5 && !board.cells[i].anchored && !board.cells[i].golden && canChange(i)) {
         board.cells[i].letter = drawLetter(rng);
         changed = true;
       }
@@ -204,13 +213,11 @@ export function placeGolden(board, rng, avoidIndex = -1) {
 // above an anchored tile lands wherever the column actually put it, never
 // where a blind "+10" guess says it should be.
 //
-// A pinned anchor blocks its column: the letters above it fall until they
-// stack up behind the pin, and the topmost one — the one with nowhere left
-// to fall to — is washed away outright and replaced by a fresh letter at
-// the top. That is a real, visible cost of anchoring (the pin flashes in
-// the wash, see board.blockedAnchors), not a tile silently vanishing
-// mid-column: the old code overwrote the falling tile with the anchored
-// letter and never said so.
+// A pinned anchor blocks its column: the letters above it fall until
+// they stack up behind the pin, in the three contiguous slots directly
+// above it — a faller never passes through a pin, and no faller is ever
+// deleted. The pin flashes in the wash (see board.blockedAnchors), so
+// the hold is visible instead of silent.
 //
 // replenishGolden: when the tide was NOT earned back by a rescue word,
 // the golden tile is washed away without replacement — the tide has real
@@ -225,38 +232,48 @@ export function washTide(board, rng, anchorIndices = new Set(), replenishGolden 
   const prevGolden = board.goldenIndex;
   const next = new Array(CELLS);
   const indexMap = new Map();
-  // Wash-zone anchors that blocked a faller this tide (the pin held the
-  // column up and a letter washed away above it). The renderer flashes
-  // them so the block is visible instead of silent.
+  // Wash-zone anchors that held a column up this tide (the pin changed
+  // where the fallers landed, so the column visibly stacked behind it).
+  // The renderer flashes them so the hold is visible instead of silent.
   const blocked = new Set();
   for (let c = 0; c < SIZE; c++) {
     // The three letters above the wash zone, top to bottom, that fall.
     const fallers = [board.cells[c], board.cells[SIZE + c], board.cells[2 * SIZE + c]];
-    // The slots they can land in, bottom to top, skipping pinned ones:
-    // rows 2, 3 and 4 — the three rows the three fallers drop into. Row 2
-    // is never pinned (anchors only live in the wash zone), so there is
-    // always at least one free slot.
-    const targets = [];
-    for (let r = SIZE - 1; r >= WASH_START_ROW - 1; r--) {
-      if (!anchored.has(r * SIZE + c)) targets.push(r);
+    // The lowest pinned row in this column, or SIZE when there is no pin:
+    // a faller can never pass through a pin, so the three fallers land
+    // in the three contiguous slots directly ABOVE the lowest pin,
+    // bottom-up — the lowest faller takes the slot just above the pin.
+    // With no pin the slots are rows 2, 3 and 4 (the classic two-row
+    // fall); with a pin at row 4 they are rows 1, 2 and 3; with a pin
+    // at row 3 they are rows 0, 1 and 2 — the fallers stay put and only
+    // the row below the pin is washed. Either way the three slots always
+    // fit all three fallers exactly, so no faller is ever deleted and no
+    // tile ever teleports through a pin: the old code's targets of
+    // [4, 2] for a row-3 pin sent the row-2 tile straight through the
+    // anchor into row 4 and silently deleted the safe row-0 tile.
+    const pinnedRows = [];
+    for (let r = WASH_START_ROW; r < SIZE; r++) {
+      if (anchored.has(r * SIZE + c)) pinnedRows.push(r);
     }
-    // Fresh letters drop into the top rows.
-    for (let r = 0; r < WASH_ROWS; r++) {
-      next[r * SIZE + c] = { letter: drawLetter(rng), golden: false, anchored: false };
-    }
-    // Fallers land bottom-up: the lowest faller takes the lowest free
-    // slot, the next one the next free slot up. If a pinned slot leaves
-    // fewer free slots than fallers, the topmost faller has nowhere to
-    // go and is washed away outright.
-    const landed = Math.min(fallers.length, targets.length);
-    for (let k = 0; k < landed; k++) {
+    const lowestPin = pinnedRows.length > 0 ? Math.min(...pinnedRows) : SIZE;
+    for (let k = 0; k < fallers.length; k++) {
       const from = (fallers.length - 1 - k) * SIZE + c;
-      const to = targets[k] * SIZE + c;
+      const to = (lowestPin - 1 - k) * SIZE + c;
       next[to] = fallers[fallers.length - 1 - k];
       indexMap.set(from, to);
     }
-    for (let k = landed; k < fallers.length; k++) {
-      indexMap.set((fallers.length - 1 - k) * SIZE + c, -1);
+    // Rows above the landing zone get fresh letters.
+    for (let r = 0; r < lowestPin - WASH_ROWS - 1; r++) {
+      next[r * SIZE + c] = { letter: drawLetter(rng), golden: false, anchored: false };
+    }
+    // Wash-zone rows below the lowest pin are washed away and refilled
+    // with fresh letters.
+    for (let r = lowestPin + 1; r < SIZE; r++) {
+      const i = r * SIZE + c;
+      if (!anchored.has(i)) {
+        next[i] = { letter: drawLetter(rng), golden: false, anchored: false };
+        indexMap.set(i, -1);
+      }
     }
     // Pinned anchors keep their letter: the slot is filled NOW, not left
     // a hole for later — the board must be complete before the golden is
@@ -274,7 +291,9 @@ export function washTide(board, rng, anchorIndices = new Set(), replenishGolden 
       const i = r * SIZE + c;
       if (!anchored.has(i)) indexMap.set(i, -1);
     }
-    if (targets.length < fallers.length) {
+    // A pin in this column held the fallers up instead of letting them
+    // fall through: flash it so the hold is visible.
+    if (pinnedRows.length > 0) {
       for (const i of anchored.keys()) {
         if (i % SIZE === c) blocked.add(i);
       }

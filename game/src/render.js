@@ -6,7 +6,7 @@
 // at a glance instead of hidden in the code.
 
 import { letterValue, formatMultiplier, comboMultiplier } from './scoring.js';
-import { WASH_START_INDEX, CELLS } from './board.js';
+import { WASH_START_INDEX, CELLS, SIZE, rowOf } from './board.js';
 
 export function createRenderer() {
   const $ = (id) => document.getElementById(id);
@@ -94,32 +94,58 @@ export function createRenderer() {
   // a glance. The overlay sits above the board and never takes pointer
   // events. The segments join tile EDGES, not centres: each one stops
   // short of the letter at both ends, so the line lives in the gap
-  // between tiles and never strikes through a letter or a badge. The
-  // diagonal inset is 0.48 of a tile (orthogonal 0.34): a diagonal runs
-  // through the tile's corner, so it needs a longer inset — but the
-  // round-6 inset of 0.66 shrank all-diagonal words down to ~15px corner
-  // ticks that were practically invisible, while 0.48 leaves a clearly
-  // visible ~50px line in the gutter. The golden x3 badge sits at the
-  // TOP-CENTRE of its tile now (see style.css), off the diagonal, so a
-  // 0.48 diagonal segment clears it. The step order lives in small
-  // badges tucked into the top-left corner of each picked tile (opposite
-  // the x3 badge top-centre and the point pip bottom-right), so the
-  // letter itself is never covered: an opaque dot dead-centre over a
-  // tile hides the very letter the player is spelling. The last pick is
-  // remembered so a window resize redraws the path at the new tile
-  // positions instead of leaving it stale.
+  // between tiles and never strikes through a letter or a badge.
+  //
+  // The centres come from LAYOUT geometry (offsetLeft / offsetTop /
+  // offsetWidth / offsetHeight, relative to #board-wrap) — never from
+  // getBoundingClientRect(). A freshly dropped tile carries
+  // .tile.dropped (translateY(-18px) for 450ms), and a fast player
+  // chasing the 5-second combo can pick it mid-animation: measuring the
+  // rect then puts the step badge 18px too high on the waterline and
+  // misclassifies an orthogonal neighbour as a diagonal, erasing the
+  // segment. Layout offsets are untouched by transforms, so the path is
+  // right even while tiles are still sliding in. Diagonal is decided
+  // from GRID indices (different row AND different column), for the same
+  // reason.
+  //
+  // Insets are measured from the tile centre: the diagonal inset is 0.44
+  // of a tile (orthogonal 0.30). At the 1280px screenshot width a tile
+  // is ~114px, so the step badge's near edge sits ~0.50 tile-widths
+  // from the centre along the diagonal — 0.44 stops ~7px short of it
+  // while the segment still spans ~60px of gutter, clearly visible.
+  // (0.66, the round-6 value, left only ~15px ticks; 0.48, the round-7
+  // value, stops exactly on the badge's edge.) The golden x3 badge sits
+  // at the TOP-CENTRE of its tile and the anchor badge at the
+  // BOTTOM-CENTRE, both off the diagonal entirely, so a diagonal segment
+  // can never strike them; the step badge (top-left) and the point pip
+  // (bottom-right) sit in the corners, and the 0.44 inset clears them.
+  // The step order lives in small badges tucked into the top-left corner
+  // of each picked tile (opposite the x3 badge top-centre and the point
+  // pip bottom-right), so the letter itself is never covered: an opaque
+  // dot dead-centre over a tile hides the very letter the player is
+  // spelling. The last pick is remembered so a window resize redraws the
+  // path at the new tile positions instead of leaving it stale.
   let lastPicked = [];
+
+  // A tile's centre in the path overlay's coordinates, from layout
+  // geometry: offsetLeft/offsetTop are measured from #board-wrap's
+  // padding edge, which is exactly where the absolutely-positioned
+  // overlay (inset: 0) starts — and transforms never move them.
+  function tileCentre(i) {
+    const el = els.board.children[i];
+    return [
+      el.offsetLeft + el.offsetWidth / 2,
+      el.offsetTop + el.offsetHeight / 2,
+      el.offsetWidth,
+    ];
+  }
 
   function drawPath(picked) {
     const svg = els.pathSvg;
     if (!svg) return;
     svg.replaceChildren();
     if (picked.length < 2) return;
-    const svgRect = svg.getBoundingClientRect();
-    const centres = picked.map((i) => {
-      const r = els.board.children[i].getBoundingClientRect();
-      return [r.left + r.width / 2 - svgRect.left, r.top + r.height / 2 - svgRect.top, r.width];
-    });
+    const centres = picked.map(tileCentre);
     const NS = 'http://www.w3.org/2000/svg';
     for (let k = 0; k < centres.length - 1; k++) {
       const [x1, y1, w1] = centres[k];
@@ -129,18 +155,18 @@ export function createRenderer() {
       const len = Math.hypot(dx, dy) || 1;
       const ux = dx / len;
       const uy = dy / len;
-      // A diagonal segment needs a longer inset (0.48 of a tile) than
-      // an orthogonal one (0.34): a diagonal runs straight through the
-      // tile's corner, and the corner is where the badges live. At 0.48
-      // the segment still spans ~50px of gutter between diagonal
+      // A diagonal segment needs a longer inset (0.44 of a tile) than
+      // an orthogonal one (0.30): a diagonal runs straight through the
+      // tile's corner, and the corner is where the badges live. At 0.44
+      // the segment still spans ~60px of gutter between diagonal
       // neighbours — clearly visible — while staying clear of the
-      // top-centre x3 badge and the bottom-right point pip. (0.66, the
-      // round-6 value, left only ~15px ticks.) An orthogonal segment
-      // runs down the tile's centre line, so it never goes near a corner
-      // badge and 0.34 is enough — and it stops well short of the
-      // top-centre badge, which sits ~0.5 tile-widths from the centre.
-      const diagonal = Math.abs(dx) > 1 && Math.abs(dy) > 1;
-      const inset = (diagonal ? 0.48 : 0.34) * Math.min(w1, w2);
+      // top-left step badge and the bottom-right point pip. An
+      // orthogonal segment runs down the tile's centre line, so it never
+      // goes near a corner badge, and 0.30 stops well short of the
+      // top-centre x3 badge and the bottom-centre anchor badge.
+      const diagonal = rowOf(picked[k]) !== rowOf(picked[k + 1])
+        && (picked[k] % SIZE) !== (picked[k + 1] % SIZE);
+      const inset = (diagonal ? 0.44 : 0.30) * Math.min(w1, w2);
       const line = document.createElementNS(NS, 'line');
       line.setAttribute('x1', x1 + ux * inset);
       line.setAttribute('y1', y1 + uy * inset);
@@ -149,19 +175,21 @@ export function createRenderer() {
       line.setAttribute('class', 'path-line');
       svg.appendChild(line);
     }
-    centres.forEach(([x, y], k) => {
-      const tileRect = els.board.children[picked[k]].getBoundingClientRect();
+    centres.forEach(([,], k) => {
+      const tile = els.board.children[picked[k]];
+      const bx = tile.offsetLeft + 11;
+      const by = tile.offsetTop + 11;
       const step = document.createElementNS(NS, 'g');
       step.setAttribute('class', 'path-step');
       const badge = document.createElementNS(NS, 'circle');
-      badge.setAttribute('cx', tileRect.left - svgRect.left + 11);
-      badge.setAttribute('cy', tileRect.top - svgRect.top + 11);
+      badge.setAttribute('cx', bx);
+      badge.setAttribute('cy', by);
       badge.setAttribute('r', 8);
       badge.setAttribute('class', 'path-step-dot');
       step.appendChild(badge);
       const num = document.createElementNS(NS, 'text');
-      num.setAttribute('x', tileRect.left - svgRect.left + 11);
-      num.setAttribute('y', tileRect.top - svgRect.top + 14);
+      num.setAttribute('x', bx);
+      num.setAttribute('y', by + 3);
       num.setAttribute('class', 'path-step-num');
       num.textContent = String(k + 1);
       step.appendChild(num);
@@ -214,7 +242,9 @@ export function createRenderer() {
 
   // After a wash, the settled board drops in: every tile that is not
   // anchored lands with a short slide, so the new rows arrive visibly
-  // instead of snapping into place.
+  // instead of snapping into place. The path is redrawn when the slide
+  // finishes: the centres come from layout geometry and never move with
+  // the transform, but a resize mid-animation would leave a stale line.
   function dropIn(board) {
     const tiles = els.board.children;
     for (let i = 0; i < 25; i++) {
@@ -222,12 +252,14 @@ export function createRenderer() {
     }
     setTimeout(() => {
       for (let i = 0; i < 25; i++) tiles[i].classList.remove('dropped');
+      drawPath(lastPicked);
     }, 450);
   }
 
   // After a word is spelled, only the tiles the word used drop in with
   // fresh letters: the rest of the board stays put, so the player sees
-  // exactly which letters turned over.
+  // exactly which letters turned over. The path is redrawn when the
+  // slide finishes, for the same reason as dropIn.
   function dropInTiles(indices) {
     const tiles = els.board.children;
     for (const i of indices) {
@@ -237,12 +269,13 @@ export function createRenderer() {
       for (const i of indices) {
         if (tiles[i]) tiles[i].classList.remove('dropped');
       }
+      drawPath(lastPicked);
     }, 450);
   }
 
-  // Flash the anchored tiles that blocked a faller in the wash: the pin
-  // held the column up and the letter above it washed away instead of
-  // landing, so the block is shown, not silent. board.blockedAnchors is
+  // Flash the anchored tiles that held a column up in the wash: the pin
+  // kept the fallers stacked behind it instead of letting them fall
+  // through, so the hold is shown, not silent. board.blockedAnchors is
   // set by washTide; a board that never washed has none.
   function flashBlocked(board) {
     const blocked = board.blockedAnchors || [];
@@ -471,12 +504,21 @@ export function createRenderer() {
       els.endWordsList.appendChild(item);
     }
     // The words the player missed, best first — a reason to play again.
+    // A missed word that ran through the golden tile carries a x3 tag:
+    // its points are tripled, and without the tag a +21 next to a +6
+    // looks like broken maths once the board is hidden.
     if (els.endMissedList) {
       els.endMissedList.innerHTML = '';
       for (const entry of stats.missed || []) {
         const item = document.createElement('li');
         const w = document.createElement('span');
         w.textContent = entry.word;
+        if (entry.golden) {
+          const g = document.createElement('span');
+          g.className = 'gold-tag';
+          g.textContent = ' ×3';
+          w.appendChild(g);
+        }
         const p = document.createElement('span');
         p.className = 'pts';
         p.textContent = `+${entry.points}`;

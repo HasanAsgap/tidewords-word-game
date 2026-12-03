@@ -69,6 +69,13 @@ let helpOpen = false; // true while the help panel is open: the clock pauses
 // washes the golden tile away without replacing it (see doTide). A
 // rescue word sets this; the wash clears it.
 let tideRescued = false;
+// Whether the last wash was called by the player (CALL TIDE) instead of
+// the countdown. A called tide is voluntary: the player already paid 2s
+// of clock + their combo + an 8s cooldown, so the wash replenishes the
+// golden tile instead of washing it away — calling the tide to escape a
+// dead board must not secretly punish its intended use. The wash clears
+// it, like tideRescued.
+let voluntaryTide = false;
 // Calling the tide early is a trade-off, not a free reroll: it resets
 // the combo chain, costs 2 seconds of round clock, and needs 8 seconds
 // to recharge before it can be called again — so it escapes a truly dead
@@ -345,7 +352,11 @@ function turnOverTiles(usedIndices) {
     for (const i of usedIndices) {
       board.cells[i] = { letter: drawLetter(rng), golden: false, anchored: false };
     }
-    fixBoard(board, rng);
+    // The board-guard redraws only touch the tiles this word just spent:
+    // a guard that cannot be satisfied inside the spent set leaves the
+    // rest of the board alone, so a letter the player is planning around
+    // is never silently swapped with no animation.
+    fixBoard(board, rng, usedIndices);
     if (countWords(board, 4, 3) >= 3) break;
   }
 }
@@ -483,6 +494,9 @@ function callTide() {
   comboLeft = 0;
   timeLeft = Math.max(0, timeLeft - CALL_TIDE_CLOCK_COST_SECONDS);
   callTideCooldown = CALL_TIDE_COOLDOWN_SECONDS;
+  // A called tide is voluntary: the player paid for the wash, so the
+  // golden tile is replenished instead of washed away (see doTide).
+  voluntaryTide = true;
   tide.left = 0.01;
   refreshHud();
   if (timeLeft <= 0) {
@@ -494,17 +508,19 @@ function doTide() {
   playTide();
   // The tide has real teeth: a wash nobody fought back for breaks the
   // active combo chain and washes the golden tile away without replacing
-  // it. A rescued tide keeps the combo alive and re-picks the golden.
-  // The combo break is decided now, before the wash lands, so the note
-  // can say so — the chain is already gone by the time the new board
-  // paints.
-  const rescued = tideRescued;
+  // it. A rescued tide — or a tide the player called themselves, who
+  // already paid 2s + combo + 8s cooldown for it — keeps the combo alive
+  // and re-picks the golden. The combo break is decided now, before the
+  // wash lands, so the note can say so — the chain is already gone by the
+  // time the new board paints.
+  const rescued = tideRescued || voluntaryTide;
   const comboBroken = !rescued && chain > 0;
   if (!rescued) {
     chain = 0;
     comboLeft = 0;
   }
   tideRescued = false;
+  voluntaryTide = false;
   // A word picked entirely above the waterline rides the tide down
   // instead of being wiped: its tiles fall, so their indices move. A
   // word that touched the washed rows is broken and cleared. An anchored
@@ -696,6 +712,7 @@ function startGame(gameSeed) {
   anchorMode = false;
   anchorFreezeLeft = 0;
   tideRescued = false;
+  voluntaryTide = false;
   callTideCooldown = 0;
   gameOver = false;
   helpOpen = false;
@@ -826,6 +843,7 @@ async function init() {
       rescues,
       maxCombo,
       tideRescued,
+      voluntaryTide,
       callTideCooldown: Math.round(callTideCooldown * 10) / 10,
     }),
     startGame,

@@ -48,15 +48,20 @@ export function stem(word) {
 }
 
 // Two words are the same find when their stems are equal, when one stem
-// is a prefix of the other (DANCE / DANCER), or when their stems share a
-// prefix of 4+ letters (SAND / SANDY are one idea, not two finds). The
-// stem comparison is stricter than the old 4-char raw-prefix check: it
-// catches morphological clones that only differ by an ending.
+// is a prefix of the other (DANCE / DANCER), when one stem CONTAINS the
+// other (PRICE / RICE — a prefix-added pair slips past a prefix check,
+// so containment counts too when the shorter stem is 4+ letters), or
+// when their stems share a prefix of 4+ letters (SAND / SANDY are one
+// idea, not two finds). The stem comparison is stricter than the old
+// 4-char raw-prefix check: it catches morphological clones that only
+// differ by an ending.
 export function sameFind(a, b) {
   const sa = stem(a);
   const sb = stem(b);
   if (sa === sb) return true;
   if (sa.startsWith(sb) || sb.startsWith(sa)) return true;
+  const shorter = Math.min(sa.length, sb.length);
+  if (shorter >= 4 && (sa.includes(sb) || sb.includes(sa))) return true;
   let shared = 0;
   while (shared < Math.min(sa.length, sb.length) && sa[shared] === sb[shared]) shared++;
   return shared >= 4;
@@ -81,8 +86,12 @@ export function missedWords(board, wordSet, prefixes, commonWords, foundWords, c
     .filter((entry) => !foundLower.has(entry.word))
     .map((entry) => {
       const letters = entry.path.map((i) => board.cells[i].letter);
-      const points = scoreBreakdown(entry.word.toUpperCase(), entry.path.includes(board.goldenIndex), 0, letters).points;
-      return { word: entry.word.toUpperCase(), points };
+      const usesGolden = entry.path.includes(board.goldenIndex);
+      const points = scoreBreakdown(entry.word.toUpperCase(), usesGolden, 0, letters).points;
+      // golden: the word ran through the golden tile, so its points are
+      // tripled — the end screen marks it with a x3 tag, or a +21 next
+      // to a +6 looks like broken maths once the board is hidden.
+      return { word: entry.word.toUpperCase(), points, path: entry.path, golden: usesGolden };
     })
     .sort((a, b) => b.points - a.points);
   const common = scored.filter((c) => commonWords.has(c.word.toLowerCase()));
@@ -90,7 +99,17 @@ export function missedWords(board, wordSet, prefixes, commonWords, foundWords, c
   const out = [];
   for (const candidate of pool) {
     if (out.length >= count) break;
-    if (!out.some((kept) => sameFind(candidate.word, kept.word))) out.push(candidate);
+    if (out.some((kept) => sameFind(candidate.word, kept.word))) continue;
+    // A candidate that reuses 75%+ of an already-kept word's tile path
+    // is the same find on the board, even when the words look different
+    // on paper — it wastes a highlight slot on the same tiles.
+    const overlap = out.some((kept) => {
+      const keptSet = new Set(kept.path);
+      const shared = candidate.path.filter((i) => keptSet.has(i)).length;
+      return shared / candidate.path.length >= 0.75;
+    });
+    if (overlap) continue;
+    out.push({ word: candidate.word, points: candidate.points, golden: candidate.golden });
   }
   return out;
 }

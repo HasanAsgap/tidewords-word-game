@@ -122,8 +122,11 @@ body::before {
 .mini-tile.gold::after {
   content: "×3";
   position: absolute;
+  /* Top-centre, matching the live board's golden badge — never the
+     top-right corner, where a diagonal path segment would run through it. */
   top: 0;
-  right: 3px;
+  left: 50%;
+  transform: translateX(-50%);
   font-size: 8px;
   font-weight: 800;
   color: #2a1e00;
@@ -436,11 +439,15 @@ body::before {
      sweeps downward (sweep 0), so it reads as an anchor, not an umbrella.
      The same badge marks a spent anchor (.anchor-spent): the anchor is
      consumed the moment the wash lands, but the saved letter stays
-     marked for a moment through this purely visual class. */
+     marked for a moment through this purely visual class. The badge
+     sits BOTTOM-CENTRE — mirroring the x3 badge top-centre — so it is
+     off every diagonal: a diagonal path segment runs through the tile's
+     corners, and a corner badge sits on the line. */
   content: "";
   position: absolute;
   bottom: 1px;
-  left: 4px;
+  left: 50%;
+  transform: translateX(-50%);
   width: 16px;
   height: 16px;
   background: #0b6e66 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='4.5' r='2'/%3E%3Cpath d='M12 6.5V21'/%3E%3Cpath d='M8 12h8'/%3E%3Cpath d='M5 11a7 7 0 0 0 14 0'/%3E%3Cpath d='M5 11l-2 3'/%3E%3Cpath d='M19 11l2 3'/%3E%3C/svg%3E") center / 12px no-repeat;
@@ -451,6 +458,22 @@ body::before {
    state, so a second tide can never skip a wash flash on it. */
 .tile.anchor-spent { box-shadow: 0 0 0 3px #f5b301, 0 3px 0 #b57e00; }
 .tile.golden.anchored { box-shadow: 0 0 0 2px #2a1e00, 0 0 0 3px #2ec4b6, 0 0 16px rgba(255, 200, 40, 0.9), 0 3px 0 #7a5200; }
+/* A tile that is golden AND picked AND anchored: picked wins, even over
+   the golden+anchored rule above. .tile.golden.anchored (0,3,0) sits
+   after .tile.golden.picked (0,3,0) in this file, so without this rule
+   it wipes out the picked tile's inset white and gold rings and replaces
+   them with a harsh black outer border and yellow glow on teal. This
+   (0,4,0) rule keeps the picked white/gold inset rings and the teal
+   face, with no black outer border. */
+.tile.golden.picked.anchored {
+  background: #2ec4b6;
+  color: #fff;
+  box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 6px #e8a100, 0 3px 0 #1a8a80;
+}
+/* The x3 badge on a picked golden tile: dark on teal is unreadable, so
+   the badge turns pale gold — the same gold as the picked tile's inner
+   ring. */
+.tile.golden.picked::before { color: #ffe08a; }
 /* Fresh golden tile after a tide: pulse for a second so the move is seen. */
 .tile.golden-new { animation: goldpulse 1s ease; }
 @keyframes goldpulse {
@@ -661,6 +684,13 @@ body::before {
 .goals-list li:last-child { border-bottom: none; }
 .goals-list li strong { color: #fff; font-weight: 800; white-space: nowrap; }
 .goals-list li span { text-align: right; }
+/* Rule items stack label above description: the 220px sidebar is too
+   narrow for a 2-column flex row, which crushed descriptions into
+   jagged 3-4 line blocks. The two stat rows (Tide rescues, Best combo)
+   keep the 2-column layout — their values are short. */
+.goals-list li.rule { display: block; }
+.goals-list li.rule strong { display: block; margin-bottom: 1px; }
+.goals-list li.rule span { display: block; text-align: left; }
 .found-list .pts { color: #ffe08a; }
 
 /* Help backdrop: a full-screen dimmed overlay that blocks pointer events
@@ -687,6 +717,11 @@ body::before {
 }
 .help-panel h2 { margin: 0 0 8px; color: #0b2a4a; }
 .help-panel p { font-size: 15px; line-height: 1.55; }
+/* The rules as scannable bullets, mirroring the start screen's four
+   callouts — a single 240-word paragraph reads like a wall of text and
+   hides the costs (CALL TIDE's 2s + combo, the unrescued tide's teeth). */
+.help-panel ul { margin: 0 0 8px; padding-left: 20px; }
+.help-panel li { font-size: 15px; line-height: 1.5; margin-bottom: 6px; text-align: left; }
 .help-panel .action-btn { flex: none; width: 100%; margin-top: 8px; }
 
 /* ---- end screen ---- */
@@ -737,6 +772,9 @@ body::before {
 }
 .end-words-list li:last-child { border-bottom: none; }
 .end-words-list .pts { color: #c98a00; }
+/* The x3 tag on a missed word that ran through the golden tile: its
+   points are tripled, and the tag says so at a glance. */
+.end-words-list .gold-tag { color: #c98a00; font-size: 11px; font-weight: 800; }
 
 /* ---- narrow screens: stack the side panel under the board ---- */
 @media (max-width: 640px) {
