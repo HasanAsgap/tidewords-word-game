@@ -122,24 +122,32 @@ body::before {
 .mini-tile.gold::after {
   content: "×3";
   position: absolute;
-  /* Top-centre, matching the live board's golden badge — never the
-     top-right corner, where a diagonal path segment would run through it. */
-  top: 0;
+  /* Top-centre dark pill, matching the live board's golden badge — never
+     the top-right corner, where a diagonal path segment would run through it. */
+  top: 2px;
   left: 50%;
   transform: translateX(-50%);
   font-size: 8px;
   font-weight: 800;
-  color: #2a1e00;
+  line-height: 1.2;
+  color: #ffe08a;
+  background: #2a1e00;
+  padding: 0 2px;
+  border-radius: 2px;
 }
 .mini-tile.anchor { background: #fff3c4; box-shadow: 0 0 0 2px #2ec4b6; z-index: 2; }
 .mini-tile.anchor::after {
   content: "";
   position: absolute;
-  bottom: 1px;
-  left: 2px;
-  width: 10px;
-  height: 10px;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b6e66' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='4.5' r='2'/%3E%3Cpath d='M12 6.5V21'/%3E%3Cpath d='M8 12h8'/%3E%3Cpath d='M5 11a7 7 0 0 0 14 0'/%3E%3Cpath d='M5 11l-2 3'/%3E%3Cpath d='M19 11l2 3'/%3E%3C/svg%3E") center / contain no-repeat;
+  /* Bottom-centre teal pill, matching the live board's anchor badge —
+     the cover preview and the game must show the same mark. */
+  bottom: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 12px;
+  height: 12px;
+  background: #0b6e66 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='4.5' r='2'/%3E%3Cpath d='M12 6.5V21'/%3E%3Cpath d='M8 12h8'/%3E%3Cpath d='M5 11a7 7 0 0 0 14 0'/%3E%3Cpath d='M5 11l-2 3'/%3E%3Cpath d='M19 11l2 3'/%3E%3C/svg%3E") center / 9px no-repeat;
+  border-radius: 3px;
 }
 .mini-water {
   position: absolute;
@@ -396,19 +404,24 @@ body::before {
 .tile.golden::before {
   content: "×3";
   position: absolute;
-  /* Top-centre, not the top-right corner: a diagonal path segment runs
-     straight through the tile's corner, so a corner badge sits on the
-     line — the badge at the top-centre is off the diagonal entirely,
-     and an orthogonal segment stops 0.34 of a tile short of the centre,
-     well before it. */
-  top: 1px;
+  /* Top-centre, in a high-contrast dark pill: pale gold on dark reads on
+     a gold tile, a teal picked tile, or an anchored tile alike, and the
+     pill matches the anchor badge's legibility. It sits at top: 7px,
+     just inside the 6px inset ring of a picked golden tile, so it never
+     crosses the ring. The top-centre spot is off every diagonal, so no
+     path segment runs through it. */
+  top: 7px;
   left: 50%;
   right: auto;
   transform: translateX(-50%);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 800;
   letter-spacing: 0;
-  color: #2a1e00;
+  line-height: 1.2;
+  color: #ffe08a;
+  background: #2a1e00;
+  padding: 1px 4px;
+  border-radius: 3px;
 }
 .tile.golden.picked {
   /* Picked wins over golden: the word's continuity reads first. Teal
@@ -442,10 +455,12 @@ body::before {
      marked for a moment through this purely visual class. The badge
      sits BOTTOM-CENTRE — mirroring the x3 badge top-centre — so it is
      off every diagonal: a diagonal path segment runs through the tile's
-     corners, and a corner badge sits on the line. */
+     corners, and a corner badge sits on the line. It sits at bottom:
+     7px, just inside the 6px inset ring of a picked tile, so it never
+     crosses the ring. */
   content: "";
   position: absolute;
-  bottom: 1px;
+  bottom: 7px;
   left: 50%;
   transform: translateX(-50%);
   width: 16px;
@@ -470,10 +485,6 @@ body::before {
   color: #fff;
   box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 6px #e8a100, 0 3px 0 #1a8a80;
 }
-/* The x3 badge on a picked golden tile: dark on teal is unreadable, so
-   the badge turns pale gold — the same gold as the picked tile's inner
-   ring. */
-.tile.golden.picked::before { color: #ffe08a; }
 /* Fresh golden tile after a tide: pulse for a second so the move is seen. */
 .tile.golden-new { animation: goldpulse 1s ease; }
 @keyframes goldpulse {

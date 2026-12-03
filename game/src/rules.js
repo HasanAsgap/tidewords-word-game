@@ -52,9 +52,7 @@ export function stem(word) {
 // other (PRICE / RICE — a prefix-added pair slips past a prefix check,
 // so containment counts too when the shorter stem is 4+ letters), or
 // when their stems share a prefix of 4+ letters (SAND / SANDY are one
-// idea, not two finds). The stem comparison is stricter than the old
-// 4-char raw-prefix check: it catches morphological clones that only
-// differ by an ending.
+// idea, not two finds).
 export function sameFind(a, b) {
   const sa = stem(a);
   const sb = stem(b);
@@ -74,7 +72,7 @@ export function sameFind(a, b) {
 // milliseconds), every find is scored, and near-duplicates are collapsed
 // by stem, so the end screen shows genuinely distinct high scorers.
 //
-// The highlights are drawn from the common-word subset (the ~3,900 most
+// The highlights are drawn from the common-word subset (the ~3,400 most
 // frequent English words) whenever it yields enough finds: a rare-letter
 // oddity that happens to score high must never top the end screen — the
 // player should recognise every missed word at a glance. Only when the
@@ -109,7 +107,10 @@ export function missedWords(board, wordSet, prefixes, commonWords, foundWords, c
       return shared / candidate.path.length >= 0.75;
     });
     if (overlap) continue;
-    out.push({ word: candidate.word, points: candidate.points, golden: candidate.golden });
+    // The tile path rides along so the overlap check above can compare
+    // the next candidate against the words already kept; the end screen
+    // only reads word/points/golden and ignores it.
+    out.push({ word: candidate.word, points: candidate.points, golden: candidate.golden, path: candidate.path });
   }
   return out;
 }

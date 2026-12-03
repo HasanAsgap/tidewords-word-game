@@ -60,6 +60,36 @@ export function playValid() {
   setTimeout(() => tone(880, 0.16), 90);
 }
 
+// A rescue word fights the tide back: a bright rising major triad
+// (C5-E5-G5), so it sounds like a small fanfare instead of the plain
+// valid-word blip.
+export function playRescue() {
+  tone(523.25, 0.12);
+  setTimeout(() => tone(659.25, 0.12), 70);
+  setTimeout(() => tone(783.99, 0.2), 140);
+}
+
+// A word through the golden tile: a high bell chime (C6 + G6), long and
+// bright, so a triple-score word sounds like a jackpot, not a filler.
+export function playGolden() {
+  tone(1046.5, 0.22);
+  setTimeout(() => tone(1567.98, 0.28), 90);
+}
+
+// Anchoring a tile: a low thud with a short metallic clink, so saving a
+// letter sounds like dropping an anchor, not like spelling a word.
+export function playAnchor() {
+  tone(160, 0.15, 'triangle', 0.1);
+  setTimeout(() => tone(900, 0.04, 'square', 0.03), 60);
+}
+
+// The tide speeds up: a quick rising pair (A4-E5), square and urgent,
+// so the faster metronome is heard the moment it starts, not only seen.
+export function playSpeedUp() {
+  tone(440, 0.07, 'square', 0.05);
+  setTimeout(() => tone(659.25, 0.1, 'square', 0.05), 60);
+}
+
 export function playInvalid() {
   tone(160, 0.18, 'sawtooth', 0.05);
 }

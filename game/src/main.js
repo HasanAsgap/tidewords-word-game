@@ -5,14 +5,14 @@
 
 import { makeRng, seedFromUrl } from './random.js';
 import { loadWordSet, loadPrefixes, loadCommonWords, isWord } from './words.js';
-import { createBoard, washTide, redealTopRows, placeGolden, isAdjacent, enumerateBoardWords, drawLetter, fixBoard, isInWashZone } from './board.js';
+import { createBoard, washTide, redealTopRows, placeGolden, isAdjacent, enumerateBoardWords, drawLetter, fixBoard, isInWashZone, CELLS } from './board.js';
 import { createTide, tickTide, tideUrgent, tideEnterUrgent, tideFraction, tidePushBack } from './tide.js';
 import { rescueValue, tideIntervalFor, missedWords, TIDE_SECONDS } from './rules.js';
 import { loadBest, saveBest } from './best.js';
 import { scoreBreakdown, formatMultiplier, comboMultiplier } from './scoring.js';
 import { createRenderer } from './render.js';
 import { attachInput } from './input.js';
-import { ensureAudio, playPick, playValid, playInvalid, playTide, playWarning, playEnd, toggleMute } from './audio.js';
+import { ensureAudio, playPick, playValid, playInvalid, playTide, playWarning, playEnd, playRescue, playGolden, playAnchor, playSpeedUp, toggleMute } from './audio.js';
 // Screenshot staging is NOT imported statically: it is only needed when
 // ?shot= is present, so it loads lazily in init() and stays out of the
 // main game bundle the player downloads.
@@ -27,7 +27,7 @@ const seed = seedFromUrl();
 
 let wordSet = null;
 let prefixes = null; // every string that starts at least one real word (words.js)
-let commonWords = null; // the ~3,800 most frequent words (words.js): the
+let commonWords = null; // the ~3,400 most frequent words (words.js): the
 // end screen's missed-word highlights are drawn from this subset, so the
 // player only ever sees ordinary, recognisable words there.
 let renderer = null;
@@ -65,17 +65,14 @@ let anchorFreezeLeft = 0;
 const ANCHOR_FREEZE_SECONDS = 2.5;
 let helpOpen = false; // true while the help panel is open: the clock pauses
 // Whether the tide has been fought back since the last wash. An
-// unrescued tide has real teeth: it breaks the active combo chain and
-// washes the golden tile away without replacing it (see doTide). A
-// rescue word sets this; the wash clears it.
+// unrescued tide has real teeth: it breaks the active combo chain, and a
+// golden tile in the wash zone is washed away without replacement (a
+// golden in the safe rows rides the tide down and stays golden — see
+// washTide). A rescue word sets this; a called tide sets it too (the
+// player already paid 2s of clock + their combo + an 8s cooldown, so
+// calling the tide to escape a dead board must not secretly punish its
+// intended use). The wash clears it.
 let tideRescued = false;
-// Whether the last wash was called by the player (CALL TIDE) instead of
-// the countdown. A called tide is voluntary: the player already paid 2s
-// of clock + their combo + an 8s cooldown, so the wash replenishes the
-// golden tile instead of washing it away — calling the tide to escape a
-// dead board must not secretly punish its intended use. The wash clears
-// it, like tideRescued.
-let voluntaryTide = false;
 // Calling the tide early is a trade-off, not a free reroll: it resets
 // the combo chain, costs 2 seconds of round clock, and needs 8 seconds
 // to recharge before it can be called again — so it escapes a truly dead
@@ -159,16 +156,19 @@ function refreshHud() {
     score,
     timeLeft,
     tideLeft: tide ? tide.left : TIDE_SECONDS,
-    // The tide interval shrinks as the round goes on (see tick()), so the
-    // bar is measured against the interval in force, not the opening 15s.
+    // The tide interval only changes when a wash resets the clock (see
+    // doTide), so the bar is measured against the interval in force,
+    // not the opening 15s — and it can never stall mid-countdown.
     tideTotal: tide ? tide.interval : TIDE_SECONDS,
     tideFrac: tide ? tideFraction(tide) : 1,
     tideUrgent: tide ? tideUrgent(tide) : false,
     combo: chain,
-    // The badge shows the ACTUAL multiplier the next word would get
-    // (e.g. "COMBO x1.5"), the same number the preview formula shows —
-    // never the chain count dressed up as a multiplier.
-    comboLabel: pc > 0 ? `COMBO ×${formatMultiplier(comboMultiplier(pc))}` : '',
+    // The badge shows the PROSPECTIVE multiplier the next word would
+    // get, labelled NEXT (e.g. "NEXT ×1.5") — the same number the
+    // preview formula shows — never a bare "COMBO ×1.5", which reads as
+    // a second, contradictory Best combo next to the sidebar's
+    // "Best combo: ×1.25".
+    comboLabel: pc > 0 ? `NEXT ×${formatMultiplier(comboMultiplier(pc))}` : '',
     comboLeft,
     comboTotal: COMBO_WINDOW_SECONDS,
     foundCount: found.length,
@@ -248,6 +248,7 @@ function anchorTile(index) {
   renderer.setNote(
     `"${board.cells[index].letter}" is anchored — it survives the next tide.`,
   );
+  playAnchor();
   refreshHud();
 }
 
@@ -464,7 +465,13 @@ function submitWord() {
     note = 'Nice! Find another word before the tide comes in.';
   }
   renderer.setNote(note);
-  playValid();
+  // Every valid word sounds like what it was: a rescue word gets the
+  // rising triad, a golden word the chime, and only an ordinary word
+  // the plain two-note blip — so a TIDE RESCUE! and a GOLD ×3 bomb are
+  // heard, not just read.
+  if (rescue) playRescue();
+  else if (usedGolden) playGolden();
+  else playValid();
   picked = [];
   renderer.paintBoard(board, picked);
   renderer.dropInTiles(usedIndices);
@@ -474,15 +481,17 @@ function submitWord() {
 // Call the tide early: wash the board now, when the player wants fresh
 // letters, instead of waiting for the countdown to end. Spelling turns
 // the board over tile by tile; calling the tide turns the whole board
-// over at once. It ends the current countdown early — the next tide
-// starts a fresh interval from the moment the wash lands (tickTide
-// resets the clock when it fires, so setting left near zero is enough).
+// over at once. The wash runs IMMEDIATELY (doTide, right now) — the
+// tide timer is reset by the wash itself, so there is no 1s "TIDE IN
+// 1s!" flash, no urgent waterline flicker, and input locks at once
+// (doTide sets tideAnimating before the animation starts).
 //
 // Calling the tide is a trade-off, not a free reroll: it resets the
 // combo chain, costs 2 seconds of round clock, and needs 8 seconds to
 // recharge. A player who spams it to fish for golden tiles pays for
 // every wash in combo and clock, so it escapes a truly dead board
-// instead of farming fresh letters.
+// instead of farming fresh letters. It counts as a rescue (the player
+// already paid for the wash), so the golden tile is kept.
 function callTide() {
   if (state !== 'playing' || gameOver || tideAnimating) return;
   if (helpOpen) return;
@@ -494,33 +503,48 @@ function callTide() {
   comboLeft = 0;
   timeLeft = Math.max(0, timeLeft - CALL_TIDE_CLOCK_COST_SECONDS);
   callTideCooldown = CALL_TIDE_COOLDOWN_SECONDS;
-  // A called tide is voluntary: the player paid for the wash, so the
-  // golden tile is replenished instead of washed away (see doTide).
-  voluntaryTide = true;
-  tide.left = 0.01;
+  // A called tide counts as a rescue: the player paid for the wash, so
+  // the golden tile is kept instead of washed away (see doTide).
+  tideRescued = true;
   refreshHud();
   if (timeLeft <= 0) {
     endGame();
+    return;
   }
+  doTide();
 }
 
 function doTide() {
   playTide();
+  // The tide clock resets HERE, on the wash — never mid-countdown.
+  // The interval is set from the elapsed time, so the next wash comes
+  // sooner in minute two (15s, then 12s after 40s, then 10s after 80s).
+  // Setting it every tick instead would shrink the interval under a
+  // running countdown and stall the tide bar (left can exceed the new
+  // interval, so the fraction clamps to 100% while the label still
+  // counts down). A shorter interval is announced: the speed-up cue
+  // sounds now and the wash note says so, so the faster metronome is
+  // never silent.
+  const newInterval = tideIntervalFor(GAME_SECONDS - timeLeft);
+  const spedUp = newInterval < tide.interval;
+  tide.interval = newInterval;
+  tide.left = newInterval;
+  if (spedUp) playSpeedUp();
   // The tide has real teeth: a wash nobody fought back for breaks the
-  // active combo chain and washes the golden tile away without replacing
-  // it. A rescued tide — or a tide the player called themselves, who
-  // already paid 2s + combo + 8s cooldown for it — keeps the combo alive
-  // and re-picks the golden. The combo break is decided now, before the
-  // wash lands, so the note can say so — the chain is already gone by the
-  // time the new board paints.
-  const rescued = tideRescued || voluntaryTide;
+  // active combo chain, and a golden tile in the wash zone is washed
+  // away without replacement (a golden in the safe rows rides the tide
+  // down and stays golden — see washTide). A rescued tide — or a tide
+  // the player called themselves, who already paid 2s + combo + 8s
+  // cooldown for it — keeps the combo alive and the golden. The combo
+  // break is decided now, before the wash lands, so the note can say
+  // so — the chain is already gone by the time the new board paints.
+  const rescued = tideRescued;
   const comboBroken = !rescued && chain > 0;
   if (!rescued) {
     chain = 0;
     comboLeft = 0;
   }
   tideRescued = false;
-  voluntaryTide = false;
   // A word picked entirely above the waterline rides the tide down
   // instead of being wiped: its tiles fall, so their indices move. A
   // word that touched the washed rows is broken and cleared. An anchored
@@ -540,10 +564,18 @@ function doTide() {
   renderer.washFlash(board, () => {
     if (round !== roundId) return;
     const indexMap = washTide(board, rng, new Set(savedAnchors), rescued);
-    // A wash must never leave a dead board: if fewer than 3 real words of
-    // 4+ letters survive, redeal the two fresh rows and check again.
+    // The wash's fresh letters are the cells no faller or anchor landed
+    // on (the complement of the index map's landing spots). A wash must
+    // never leave a dead board: if fewer than 3 real words of 4+ letters
+    // survive, redeal those fresh slots and check again — never the
+    // whole top rows, which would destroy surviving tiles stacked above
+    // a Row-3 anchor.
+    const landed = new Set();
+    for (const to of indexMap.values()) if (to >= 0) landed.add(to);
+    const freshIndices = new Set();
+    for (let i = 0; i < CELLS; i++) if (!landed.has(i)) freshIndices.add(i);
     for (let attempt = 0; attempt < 3 && countWords(board, 4, 3) < 3; attempt++) {
-      redealTopRows(board, rng);
+      redealTopRows(board, rng, freshIndices);
     }
     // Remap the pick from the wash's own index map: every surviving tile
     // lands exactly where the column put it, and a tile the wash took
@@ -599,7 +631,8 @@ function doTide() {
     else if (savedAnchors.length > 0) note = `The tide washed in — your anchored ${savedLetters.map((l) => `"${l}"`).join(' and ')} survived!`;
     else note = 'The tide washed in — fresh letters on top!';
     if (comboBroken) note += ' The unrescued tide broke your combo!';
-    if (!rescued && board.goldenIndex === -1) note += ' The golden letter washed away — spell a rescue word to bring it back.';
+    if (!rescued && board.goldenIndex === -1) note += ' The golden letter washed away — it was in the bottom rows. A rescue word brings it back.';
+    if (spedUp) note += ` The tide is speeding up — next wash in ${newInterval}s!`;
     renderer.setNote(note);
     refreshHud();
   });
@@ -676,10 +709,9 @@ function tick() {
     endGame();
     return;
   }
-  // The tide escalates as the round goes on: the interval is set from the
-  // elapsed time before the clock ticks, so the next wash comes sooner in
-  // minute two.
-  tide.interval = tideIntervalFor(GAME_SECONDS - timeLeft);
+  // The tide interval is NOT set here: it only changes when a wash
+  // resets the clock (see doTide), so the bar can never stall
+  // mid-countdown.
   if (tickTide(tide, 0.1)) doTide();
   else if (tideEnterUrgent(tide)) playWarning();
   refreshHud();
@@ -712,7 +744,6 @@ function startGame(gameSeed) {
   anchorMode = false;
   anchorFreezeLeft = 0;
   tideRescued = false;
-  voluntaryTide = false;
   callTideCooldown = 0;
   gameOver = false;
   helpOpen = false;
@@ -843,7 +874,6 @@ async function init() {
       rescues,
       maxCombo,
       tideRescued,
-      voluntaryTide,
       callTideCooldown: Math.round(callTideCooldown * 10) / 10,
     }),
     startGame,

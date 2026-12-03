@@ -219,10 +219,14 @@ export function placeGolden(board, rng, avoidIndex = -1) {
 // deleted. The pin flashes in the wash (see board.blockedAnchors), so
 // the hold is visible instead of silent.
 //
-// replenishGolden: when the tide was NOT earned back by a rescue word,
-// the golden tile is washed away without replacement — the tide has real
-// teeth. An anchored golden tile still survives (the anchor saved it),
-// and a later rescue word re-picks a golden tile when there is none.
+// replenishGolden: when the tide was NOT earned back by a rescue word
+// (or a called tide, which counts as one), a golden tile in the wash
+// zone is washed away without replacement — the tide has real teeth.
+// A golden in the safe rows rides the tide down and stays golden: the
+// tide only washes the bottom two rows, so it cannot take a letter it
+// never touches. An anchored golden tile still survives (the anchor
+// saved it), and a later rescue word re-picks a golden tile when there
+// is none.
 export function washTide(board, rng, anchorIndices = new Set(), replenishGolden = true) {
   const anchored = new Map();
   for (const i of anchorIndices) {
@@ -248,9 +252,7 @@ export function washTide(board, rng, anchorIndices = new Set(), replenishGolden 
     // at row 3 they are rows 0, 1 and 2 — the fallers stay put and only
     // the row below the pin is washed. Either way the three slots always
     // fit all three fallers exactly, so no faller is ever deleted and no
-    // tile ever teleports through a pin: the old code's targets of
-    // [4, 2] for a row-3 pin sent the row-2 tile straight through the
-    // anchor into row 4 and silently deleted the safe row-0 tile.
+    // tile ever teleports through a pin.
     const pinnedRows = [];
     for (let r = WASH_START_ROW; r < SIZE; r++) {
       if (anchored.has(r * SIZE + c)) pinnedRows.push(r);
@@ -313,31 +315,52 @@ export function washTide(board, rng, anchorIndices = new Set(), replenishGolden 
       board.goldenIndex = i;
     }
   }
-  // An unrescued tide washes the golden tile away without replacing it:
-  // the golden only survives when the player rescued the tide or anchored
-  // the golden tile itself. A later rescue word re-picks a golden tile
-  // when there is none (see submitWord).
-  if (!replenishGolden) {
-    const goldenAnchored = [...anchored.values()].some((saved) => saved.golden);
-    if (!goldenAnchored) {
-      for (const cell of board.cells) cell.golden = false;
+  // The golden follows its tile. A golden in the safe rows rides the
+  // tide down: the tide only washes the bottom two rows, so it cannot
+  // take a letter it never touches — the glow moves to the tile's new
+  // spot (indexMap), rescued or not. A golden in the wash zone is
+  // washed away on an unrescued tide without replacement: the tide has
+  // real teeth. A rescue word, a called tide, or an anchor saves it
+  // (the re-pick above stands), and a later rescue word re-picks a
+  // golden tile when there is none (see submitWord).
+  const goldenAnchored = [...anchored.values()].some((saved) => saved.golden);
+  const prevGoldenInWash = prevGolden >= WASH_START_INDEX;
+  if (!goldenAnchored && prevGolden !== -1 && !prevGoldenInWash) {
+    const landed = indexMap.get(prevGolden);
+    for (const cell of board.cells) cell.golden = false;
+    if (landed !== undefined && landed >= 0) {
+      board.cells[landed].golden = true;
+      board.goldenIndex = landed;
+    } else {
       board.goldenIndex = -1;
     }
+  } else if (!replenishGolden && !goldenAnchored) {
+    for (const cell of board.cells) cell.golden = false;
+    board.goldenIndex = -1;
   }
   board.blockedAnchors = [...blocked];
   fixBoard(board, rng);
   return indexMap;
 }
 
-// Redraw the two fresh top rows (after a tide left too few playable
-// words). The golden and anchored tiles are never redealt, so the golden
-// index stays valid. The board is re-validated after the redeal.
-export function redealTopRows(board, rng) {
-  for (let i = 0; i < WASH_ROWS * SIZE; i++) {
+// Redraw the slots the tide just drew (after a wash left too few
+// playable words). onlyIndices is the set of freshly drawn slots from
+// the wash (see doTide): only those may be redrawn, so a redeal can
+// never destroy a surviving tile — a blind rewrite of Rows 0-1 would
+// wipe the fallers stacked above a Row-3 anchor. The golden and
+// anchored tiles are never redealt, so the golden index stays valid.
+// The board is re-validated after the redeal, and the re-validation is
+// restricted to the same slots, so it cannot swap a surviving letter
+// either.
+export function redealTopRows(board, rng, onlyIndices = null) {
+  const targets = onlyIndices
+    ? [...onlyIndices]
+    : Array.from({ length: WASH_ROWS * SIZE }, (_, i) => i);
+  for (const i of targets) {
     if (board.cells[i].golden || board.cells[i].anchored) continue;
     board.cells[i] = { letter: drawLetter(rng), golden: false, anchored: false };
   }
-  fixBoard(board, rng);
+  fixBoard(board, rng, onlyIndices ? new Set(targets) : null);
 }
 
 // Enumerate every playable word on the board, fast. Unlike

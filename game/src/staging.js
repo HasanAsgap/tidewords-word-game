@@ -8,9 +8,8 @@
 import { enumerateBoardWords, isInWashZone, WASH_START_INDEX, CELLS } from './board.js';
 
 // Find a playable word's tile path on the board, using the prefix-pruned
-// enumerator (the old blind depth-first search is gone — it burned a
-// 20,000-node budget on dead prefixes). minLen/maxLen are counted in
-// TILES, matching the old search: the enumerator counts characters, and a
+// enumerator. minLen/maxLen are counted in
+// TILES: the enumerator counts characters, and a
 // Qu tile spells two, so the enumeration runs wide (3..15 characters)
 // and the tile count is filtered here. Returns the first word found of at
 // least minLen and at most maxLen tiles: the search walks every start in

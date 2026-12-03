@@ -108,17 +108,24 @@ export function createRenderer() {
   // from GRID indices (different row AND different column), for the same
   // reason.
   //
-  // Insets are measured from the tile centre: the diagonal inset is 0.44
-  // of a tile (orthogonal 0.30). At the 1280px screenshot width a tile
-  // is ~114px, so the step badge's near edge sits ~0.50 tile-widths
-  // from the centre along the diagonal — 0.44 stops ~7px short of it
-  // while the segment still spans ~60px of gutter, clearly visible.
-  // (0.66, the round-6 value, left only ~15px ticks; 0.48, the round-7
-  // value, stops exactly on the badge's edge.) The golden x3 badge sits
-  // at the TOP-CENTRE of its tile and the anchor badge at the
-  // BOTTOM-CENTRE, both off the diagonal entirely, so a diagonal segment
-  // can never strike them; the step badge (top-left) and the point pip
-  // (bottom-right) sit in the corners, and the 0.44 inset clears them.
+  // Insets are measured from the tile centre: an orthogonal segment
+  // stops 0.30 of a tile short of each centre, so it lives in the gap
+  // and never reaches the top-centre x3 badge or the bottom-centre
+  // anchor badge, which both sit on the tile's centre lines. A diagonal
+  // segment is different: it runs straight through the shared corner,
+  // and the corners hold the step badge (top-left, centre 11px in,
+  // radius 8) and the point pip (bottom-right, bottom 2px, right 5px).
+  // A fixed inset cannot clear them — the line passes through the
+  // corner whatever the inset — so each end of a diagonal segment is
+  // pulled back past the far edge of whatever sits in that corner
+  // (cornerClearance, measured from the live tile size), and the visible
+  // line is the short connector in the gutter between the two tiles. A
+  // vertical segment is the same shape of problem on the centre lines:
+  // it runs through the top-centre x3 pill and the bottom-centre anchor
+  // pill, so its ends are pulled back past the pill in the corner they
+  // cross (edgeClearance), but only when that tile actually carries the
+  // badge. A horizontal segment meets no badge on the row centre line,
+  // so the default inset stands.
   // The step order lives in small badges tucked into the top-left corner
   // of each picked tile (opposite the x3 badge top-centre and the point
   // pip bottom-right), so the letter itself is never covered: an opaque
@@ -137,7 +144,33 @@ export function createRenderer() {
       el.offsetLeft + el.offsetWidth / 2,
       el.offsetTop + el.offsetHeight / 2,
       el.offsetWidth,
+      el.offsetHeight,
     ];
+  }
+
+  // How far a diagonal segment's end must be pulled back from a tile's
+  // centre to clear the badge or pip in the corner it passes through.
+  // The step badge (top-left corner, centre 11px in, outer radius ~9.5
+  // with its stroke) and the point pip (bottom-right corner, bottom 2px,
+  // right 5px) both sit on the tile's main diagonal, so a diagonal
+  // segment runs straight through them. The pull is the distance from
+  // the centre to the far edge of the further of the two, plus a 6px
+  // margin — the line is 4px wide with a round cap, so a 2px margin
+  // leaves its edge kissing the pip's box; 6px leaves a visible gap.
+  // Measured from the live tile size, never a magic fraction.
+  function cornerClearance(w, h) {
+    const badgeFar = Math.hypot(w / 2 - 11, h / 2 - 11) + 9.5;
+    const pipFar = Math.hypot(w / 2 - 5, h / 2 - 2);
+    return Math.max(badgeFar, pipFar) + 6;
+  }
+
+  // How far a vertical segment's end must be pulled back to clear the
+  // centre-line badge it crosses: the x3 pill (top-centre, 7px from the
+  // edge) or the anchor pill (bottom-centre, 7px from the edge). The
+  // pull must pass the pill's far edge, 7px from the tile's edge, plus
+  // a 2px margin.
+  function edgeClearance(h) {
+    return h / 2 - 7 + 2;
   }
 
   function drawPath(picked) {
@@ -148,30 +181,68 @@ export function createRenderer() {
     const centres = picked.map(tileCentre);
     const NS = 'http://www.w3.org/2000/svg';
     for (let k = 0; k < centres.length - 1; k++) {
-      const [x1, y1, w1] = centres[k];
-      const [x2, y2, w2] = centres[k + 1];
+      const [x1, y1, w1, h1] = centres[k];
+      const [x2, y2, w2, h2] = centres[k + 1];
       const dx = x2 - x1;
       const dy = y2 - y1;
       const len = Math.hypot(dx, dy) || 1;
       const ux = dx / len;
       const uy = dy / len;
-      // A diagonal segment needs a longer inset (0.44 of a tile) than
-      // an orthogonal one (0.30): a diagonal runs straight through the
-      // tile's corner, and the corner is where the badges live. At 0.44
-      // the segment still spans ~60px of gutter between diagonal
-      // neighbours — clearly visible — while staying clear of the
-      // top-left step badge and the bottom-right point pip. An
-      // orthogonal segment runs down the tile's centre line, so it never
-      // goes near a corner badge, and 0.30 stops well short of the
-      // top-centre x3 badge and the bottom-centre anchor badge.
       const diagonal = rowOf(picked[k]) !== rowOf(picked[k + 1])
         && (picked[k] % SIZE) !== (picked[k + 1] % SIZE);
-      const inset = (diagonal ? 0.44 : 0.30) * Math.min(w1, w2);
+      const vertical = (picked[k] % SIZE) === (picked[k + 1] % SIZE);
+      // Each end is pulled back separately. The default 0.30 of a tile
+      // keeps the line in the gap and clear of the letter. A diagonal
+      // segment passes through a corner at each end: down-right leaves
+      // through the point pip and enters through the step badge, up-left
+      // the other way round, and the other two diagonals pass through
+      // clear corners — so only the badge/pip corners get the large
+      // pull. A vertical segment runs down the column's centre line,
+      // through the top-centre x3 pill and the bottom-centre anchor
+      // pill, so its ends are pulled back past the pill they cross —
+      // but only when that tile actually carries the badge. A horizontal
+      // segment meets no badge on the row centre line.
+      let inset1 = 0.30 * Math.min(w1, w2);
+      let inset2 = 0.30 * Math.min(w1, w2);
+      if (diagonal) {
+        if (dx > 0 && dy > 0) {
+          // Down-right: leaves through the point pip, enters through
+          // the step badge.
+          inset1 = Math.max(inset1, cornerClearance(w1, h1));
+          inset2 = Math.max(inset2, cornerClearance(w2, h2));
+        } else if (dx < 0 && dy < 0) {
+          // Up-left: leaves through the step badge, enters through
+          // the point pip.
+          inset1 = Math.max(inset1, cornerClearance(w1, h1));
+          inset2 = Math.max(inset2, cornerClearance(w2, h2));
+        }
+      } else if (vertical) {
+        const tile1 = els.board.children[picked[k]];
+        const tile2 = els.board.children[picked[k + 1]];
+        if (dy < 0) {
+          // Leaving upward through tile1's top-centre (x3 if golden),
+          // entering tile2 from below through its bottom-centre
+          // (anchor if anchored).
+          if (tile1.classList.contains('golden')) inset1 = Math.max(inset1, edgeClearance(h1));
+          if (tile2.classList.contains('anchored')) inset2 = Math.max(inset2, edgeClearance(h2));
+        } else if (dy > 0) {
+          // Leaving downward through tile1's bottom-centre (anchor if
+          // anchored), entering tile2 from above through its
+          // top-centre (x3 if golden).
+          if (tile1.classList.contains('anchored')) inset1 = Math.max(inset1, edgeClearance(h1));
+          if (tile2.classList.contains('golden')) inset2 = Math.max(inset2, edgeClearance(h2));
+        }
+      }
+      // Never let the two pulls meet: the segment keeps at least a 4px
+      // stub in the gutter, however small the tiles are.
+      const maxPull = Math.max(0, (len - 4) / 2);
+      inset1 = Math.min(inset1, maxPull);
+      inset2 = Math.min(inset2, maxPull);
       const line = document.createElementNS(NS, 'line');
-      line.setAttribute('x1', x1 + ux * inset);
-      line.setAttribute('y1', y1 + uy * inset);
-      line.setAttribute('x2', x2 - ux * inset);
-      line.setAttribute('y2', y2 - uy * inset);
+      line.setAttribute('x1', x1 + ux * inset1);
+      line.setAttribute('y1', y1 + uy * inset1);
+      line.setAttribute('x2', x2 - ux * inset2);
+      line.setAttribute('y2', y2 - uy * inset2);
       line.setAttribute('class', 'path-line');
       svg.appendChild(line);
     }
@@ -379,10 +450,11 @@ export function createRenderer() {
     // urgent, so the wash is visible on the board itself, not just in the
     // label above it.
     if (els.boardWrap) els.boardWrap.classList.toggle('tide-urgent', hud.tideUrgent);
-    // The combo badge shows the ACTUAL multiplier the next word would
-    // get (e.g. "COMBO x1.5"), passed in from the game as comboLabel —
-    // formatting the chain count as a multiplier ("COMBO x2" when the
-    // formula says x1.5) is a contradiction on the same screen.
+    // The under-board badge shows the PROSPECTIVE multiplier the next
+    // word would get, labelled NEXT (e.g. "NEXT ×1.5") — never the bare
+    // "COMBO ×1.5", which reads as a second, contradictory Best combo
+    // next to the sidebar's "Best combo: ×1.25". The value is passed in
+    // from the game as comboLabel.
     els.combo.textContent = hud.comboLabel || '';
     // The combo meter drains over the 5-second combo window after each
     // word, so the player can see how long the chain stays open.
