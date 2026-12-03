@@ -1,59 +1,62 @@
-// A tiny static server for the game (Node 22, standard library only).
-// Development convenience only: `node serve.ts` serves game/ on
-// http://localhost:8080 so the game can be played and screenshotted locally.
+// TIDEWORDS local dev server (Node 22, standard library only).
+//
+// Serves the game/ directory on http://localhost:8080 so the game can
+// be played in a browser with no install and no network. Start it with:
+//
+//   node serve.ts
+//
+// Then open http://localhost:8080/ in any browser. Stop it with Ctrl-C.
 
-import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = resolve(fileURLToPath(new URL('./game', import.meta.url)));
-const args = process.argv.slice(2);
-const portIndex = args.indexOf('--port');
-const wanted = portIndex === -1 ? 8080 : Number(args[portIndex + 1]);
-const port = Number.isInteger(wanted) && wanted > 0 && wanted < 65536 ? wanted : 8080;
+// The directory this file lives in; the game files sit in game/ below it.
+const here = fileURLToPath(new URL('.', import.meta.url));
+const gameRoot = resolve(join(here, 'game'));
+const port = 8080;
 
-const MIME = {
+// Content types for the file kinds the game actually serves. Anything
+// else falls back to a generic binary type so it still downloads.
+const contentTypes: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
-  '.txt': 'text/plain; charset=utf-8',
-  '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
 };
 
-createServer((request, response) => {
-  const url = new URL(request.url ?? '/', 'http://localhost');
-  let pathname;
+const server = createServer(async (req, res) => {
   try {
-    pathname = decodeURIComponent(url.pathname);
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    let requestPath = decodeURIComponent(url.pathname);
+    if (requestPath === '/') requestPath = '/index.html';
+
+    // Resolve inside the game root and refuse anything that escapes it,
+    // so a crafted path can never read files outside the game.
+    const filePath = resolve(join(gameRoot, normalize(requestPath)));
+    if (filePath !== gameRoot && !filePath.startsWith(gameRoot + sep)) {
+      res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('Forbidden\n');
+      return;
+    }
+
+    const data = await readFile(filePath);
+    const type = contentTypes[extname(filePath)] ?? 'application/octet-stream';
+    res.writeHead(200, { 'content-type': type });
+    res.end(data);
   } catch {
-    response.writeHead(400).end('bad request');
-    return;
+    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('Not found\n');
   }
-  if (pathname.endsWith('/')) pathname += 'index.html';
-  const file = resolve(join(root, normalize(pathname)));
-  if (file !== root && !file.startsWith(root + sep)) {
-    response.writeHead(403).end('forbidden');
-    return;
-  }
-  let size;
-  try {
-    const stats = statSync(file);
-    if (!stats.isFile()) throw new Error('not a file');
-    size = stats.size;
-  } catch {
-    response.writeHead(404).end('not found');
-    return;
-  }
-  response.writeHead(200, {
-    'content-type': MIME[extname(file)] ?? 'application/octet-stream',
-    'content-length': size,
-  });
-  createReadStream(file).pipe(response);
-}).listen(port, () => {
-  console.log(`TIDEWORDS on http://localhost:${port}`);
+});
+
+server.listen(port, () => {
+  console.log(`TIDEWORDS dev server: http://localhost:${port}/`);
+  console.log('Press Ctrl-C to stop.');
 });
