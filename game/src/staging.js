@@ -5,7 +5,29 @@
 // pick and submit words, anchor tiles, and read the board without owning
 // any game state themselves.
 
-import { findWordOnBoard, isInWashZone, WASH_START_INDEX, CELLS } from './board.js';
+import { enumerateBoardWords, isInWashZone, WASH_START_INDEX, CELLS } from './board.js';
+
+// Find a playable word's tile path on the board, using the prefix-pruned
+// enumerator (the old blind depth-first search is gone — it burned a
+// 20,000-node budget on dead prefixes). minLen/maxLen are counted in
+// TILES, matching the old search: the enumerator counts characters, and a
+// Qu tile spells two, so the enumeration runs wide (3..15 characters)
+// and the tile count is filtered here. Returns the first word found of at
+// least minLen and at most maxLen tiles: the search walks every start in
+// turn, so one bushy start cannot starve the rest of the board. Words in
+// `exclude` are skipped, so a caller staging several words gets a
+// different one each time. mustInclude forces the word through one tile
+// (the golden tile, for a staged shot that shows a golden-tripled word).
+function findWordPath(board, wordSet, prefixes, minLen, exclude = null, mustInclude = -1, maxLen = 8) {
+  const entries = enumerateBoardWords(board, wordSet, prefixes, 3, 15);
+  for (const entry of entries) {
+    if (entry.path.length < minLen || entry.path.length > maxLen) continue;
+    if (exclude && exclude.has(entry.word)) continue;
+    if (mustInclude >= 0 && !entry.path.includes(mustInclude)) continue;
+    return entry.path;
+  }
+  return null;
+}
 
 // Stage a deterministic state for a screenshot: start a seeded game, play
 // TWO real words back to back (so the combo meter and COMBO badge show),
@@ -26,7 +48,7 @@ export function stagePlayShot(api) {
     let path = null;
     if (n === 0) {
       // First word: through the golden tile (so it scores triple).
-      path = findWordOnBoard(board, wordSet, 4, staged, board.goldenIndex, 7);
+      path = findWordPath(board, wordSet, api.getPrefixes(), 4, staged, board.goldenIndex, 7);
     } else {
       // Second word: a rescue word if one exists — try each bottom-row
       // tile in turn until one yields a word through the wash zone, then
@@ -34,11 +56,11 @@ export function stagePlayShot(api) {
       // sit). Either one earns an anchor charge, so the anchor button
       // still shows a charge after the staging anchors a tile.
       for (let tile = WASH_START_INDEX; tile < CELLS && !path; tile++) {
-        path = findWordOnBoard(board, wordSet, 4, staged, tile, 7);
+        path = findWordPath(board, wordSet, api.getPrefixes(), 4, staged, tile, 7);
       }
-      if (!path) path = findWordOnBoard(board, wordSet, 5, staged, -1, 7);
+      if (!path) path = findWordPath(board, wordSet, api.getPrefixes(), 5, staged, -1, 7);
     }
-    if (!path) path = findWordOnBoard(board, wordSet, 4, staged, -1, 7);
+    if (!path) path = findWordPath(board, wordSet, api.getPrefixes(), 4, staged, -1, 7);
     if (!path) break;
     staged.add(path.map((i) => board.cells[i].letter.toLowerCase()).join(''));
     for (const index of path) api.pickTile(index, 'shot');
@@ -46,8 +68,8 @@ export function stagePlayShot(api) {
   }
   // Leave a 4-5 letter word selected through the golden tile (fall back to
   // any 4-5 letter word when no word runs through it).
-  let selected = findWordOnBoard(board, wordSet, 4, staged, board.goldenIndex, 5);
-  if (!selected) selected = findWordOnBoard(board, wordSet, 4, staged, -1, 5);
+  let selected = findWordPath(board, wordSet, api.getPrefixes(), 4, staged, board.goldenIndex, 5);
+  if (!selected) selected = findWordPath(board, wordSet, api.getPrefixes(), 4, staged, -1, 5);
   if (selected) {
     for (const index of selected) api.pickTile(index, 'shot');
   }
@@ -79,9 +101,9 @@ export function stageEndShot(api) {
     const wordSet = api.getWordSet();
     let path = null;
     if (played === 0) {
-      path = findWordOnBoard(board, wordSet, 4, staged, board.goldenIndex, 7);
+      path = findWordPath(board, wordSet, api.getPrefixes(), 4, staged, board.goldenIndex, 7);
     }
-    if (!path) path = findWordOnBoard(board, wordSet, 4, staged, -1, 7);
+    if (!path) path = findWordPath(board, wordSet, api.getPrefixes(), 4, staged, -1, 7);
     if (!path) {
       api.setTimeLeft(0);
       api.refreshHud();

@@ -14,10 +14,9 @@ export const WASH_START_INDEX = WASH_START_ROW * SIZE; // 15
 export function isInWashZone(index) {
   return index >= WASH_START_INDEX;
 }
-// Where a tile above the wash zone lands after the tide: two rows down.
-export function shiftIndexAfterTide(index) {
-  return index + WASH_ROWS * SIZE;
-}
+// The wash itself returns an exact index map (see washTide) because an
+// anchor in the wash zone changes where a tile above it lands — a blind
+// "+10" shift is wrong whenever a pin holds a column up.
 
 // Weighted letter bag, by rough English frequency. Vowels are plentiful so
 // words stay findable; rare letters are scarce.
@@ -69,6 +68,12 @@ export function drawLetter(rng) {
   return ch === 'Q' ? 'Qu' : ch;
 }
 
+// Rare letters are capped: Qu, Z, J and X are worth 8-10 points each,
+// so an uncapped draw can put two Zs, a Qu and a J on one board and let
+// a single lucky 4-letter word (ZINC = +68) carry 40% of a whole round.
+// At most 1 of each, and at most 3 rare tiles on the board at once.
+const RARE_LETTERS = new Set(['Qu', 'Z', 'J', 'X']);
+
 // Keep a board playable: at least 8 vowel tiles in 25, no letter more than
 // twice in one column, no letter more than 5 times on the whole board.
 // Redraws offending tiles (never the golden or anchored one) until the
@@ -84,6 +89,20 @@ export function fixBoard(board, rng) {
         .filter((i) => !isVowelTile(board.cells[i].letter) && !board.cells[i].anchored && !board.cells[i].golden);
       if (cons.length > 0) {
         board.cells[cons[rng.int(cons.length)]].letter = drawVowel(rng);
+        changed = true;
+      }
+    }
+    const rareCounts = {};
+    let rareTotal = 0;
+    for (let i = 0; i < CELLS; i++) {
+      const letter = board.cells[i].letter;
+      if (!RARE_LETTERS.has(letter)) continue;
+      rareTotal++;
+      rareCounts[letter] = (rareCounts[letter] || 0) + 1;
+      // A second Qu/Z/J/X, or a fourth rare tile of any kind, is redrawn:
+      // the board never hands the player a lucky jackpot of rare letters.
+      if ((rareCounts[letter] > 1 || rareTotal > 3) && !board.cells[i].anchored && !board.cells[i].golden) {
+        board.cells[i].letter = drawLetter(rng);
         changed = true;
       }
     }
@@ -179,6 +198,12 @@ export function placeGolden(board, rng, avoidIndex = -1) {
 // the whole point of anchoring it. The fresh board is validated (vowels,
 // duplicates) so a wash can never leave a dead grid behind.
 //
+// Returns an exact index map: old cell index -> new cell index, or -1
+// when the tile was washed away. The caller remaps a surviving pick with
+// this single source of truth instead of predicting positions — a pick
+// above an anchored tile lands wherever the column actually put it, never
+// where a blind "+10" guess says it should be.
+//
 // A pinned anchor blocks its column: the letters above it fall until they
 // stack up behind the pin, and the topmost one — the one with nowhere left
 // to fall to — is washed away outright and replaced by a fresh letter at
@@ -186,7 +211,12 @@ export function placeGolden(board, rng, avoidIndex = -1) {
 // the wash, see board.blockedAnchors), not a tile silently vanishing
 // mid-column: the old code overwrote the falling tile with the anchored
 // letter and never said so.
-export function washTide(board, rng, anchorIndices = new Set()) {
+//
+// replenishGolden: when the tide was NOT earned back by a rescue word,
+// the golden tile is washed away without replacement — the tide has real
+// teeth. An anchored golden tile still survives (the anchor saved it),
+// and a later rescue word re-picks a golden tile when there is none.
+export function washTide(board, rng, anchorIndices = new Set(), replenishGolden = true) {
   const anchored = new Map();
   for (const i of anchorIndices) {
     if (!isInWashZone(i)) continue;
@@ -194,6 +224,7 @@ export function washTide(board, rng, anchorIndices = new Set()) {
   }
   const prevGolden = board.goldenIndex;
   const next = new Array(CELLS);
+  const indexMap = new Map();
   // Wash-zone anchors that blocked a faller this tide (the pin held the
   // column up and a letter washed away above it). The renderer flashes
   // them so the block is visible instead of silent.
@@ -219,7 +250,13 @@ export function washTide(board, rng, anchorIndices = new Set()) {
     // go and is washed away outright.
     const landed = Math.min(fallers.length, targets.length);
     for (let k = 0; k < landed; k++) {
-      next[targets[k] * SIZE + c] = fallers[fallers.length - 1 - k];
+      const from = (fallers.length - 1 - k) * SIZE + c;
+      const to = targets[k] * SIZE + c;
+      next[to] = fallers[fallers.length - 1 - k];
+      indexMap.set(from, to);
+    }
+    for (let k = landed; k < fallers.length; k++) {
+      indexMap.set((fallers.length - 1 - k) * SIZE + c, -1);
     }
     // Pinned anchors keep their letter: the slot is filled NOW, not left
     // a hole for later — the board must be complete before the golden is
@@ -229,7 +266,13 @@ export function washTide(board, rng, anchorIndices = new Set()) {
     for (const [i, saved] of anchored) {
       if (i % SIZE === c) {
         next[i] = { letter: saved.letter, golden: false, anchored: true };
+        indexMap.set(i, i);
       }
+    }
+    // Every other wash-zone tile is washed away outright.
+    for (let r = WASH_START_ROW; r < SIZE; r++) {
+      const i = r * SIZE + c;
+      if (!anchored.has(i)) indexMap.set(i, -1);
     }
     if (targets.length < fallers.length) {
       for (const i of anchored.keys()) {
@@ -251,8 +294,20 @@ export function washTide(board, rng, anchorIndices = new Set()) {
       board.goldenIndex = i;
     }
   }
+  // An unrescued tide washes the golden tile away without replacing it:
+  // the golden only survives when the player rescued the tide or anchored
+  // the golden tile itself. A later rescue word re-picks a golden tile
+  // when there is none (see submitWord).
+  if (!replenishGolden) {
+    const goldenAnchored = [...anchored.values()].some((saved) => saved.golden);
+    if (!goldenAnchored) {
+      for (const cell of board.cells) cell.golden = false;
+      board.goldenIndex = -1;
+    }
+  }
   board.blockedAnchors = [...blocked];
   fixBoard(board, rng);
+  return indexMap;
 }
 
 // Redraw the two fresh top rows (after a tide left too few playable
@@ -304,47 +359,4 @@ export function enumerateBoardWords(board, wordSet, prefixes, minLen = 4, maxLen
 
   for (let start = 0; start < CELLS; start++) dfs(start, '');
   return results;
-}
-
-// Find a playable word on the board (depth-first, for the screenshot shot
-// mode and for a hint). Returns tile indices, or null when nothing fits.
-// Returns the FIRST word found of at least minLen and at most maxLen
-// letters: the search walks every start in turn with its own node budget,
-// so one bushy start cannot starve the rest of the board. Words in
-// `exclude` are skipped, so a caller staging several words gets a different
-// one each time. mustInclude forces the word through one tile (the golden
-// tile, for a staged shot that shows a golden-tripled word).
-export function findWordOnBoard(board, wordSet, minLen = 4, exclude = null, mustInclude = -1, maxLen = 8) {
-  const perStartBudget = 20000;
-  const letters = board.cells.map((cell) => cell.letter.toLowerCase());
-
-  for (let start = 0; start < CELLS; start++) {
-    let budget = perStartBudget;
-    let found = null;
-    const walk = (path, used) => {
-      if (found || budget-- <= 0) return;
-      if (path.length >= minLen && path.length <= maxLen) {
-        const word = path.map((i) => letters[i]).join('');
-        if (wordSet.has(word) && !(exclude && exclude.has(word)) && (mustInclude < 0 || path.includes(mustInclude))) {
-          found = [...path];
-          return;
-        }
-      }
-      if (path.length >= maxLen) return;
-      const last = path[path.length - 1];
-      for (let n = 0; n < CELLS; n++) {
-        if (used.has(n)) continue;
-        if (path.length > 0 && !isAdjacent(last, n)) continue;
-        used.add(n);
-        path.push(n);
-        walk(path, used);
-        path.pop();
-        used.delete(n);
-        if (found || budget <= 0) return;
-      }
-    };
-    walk([start], new Set([start]));
-    if (found) return found;
-  }
-  return null;
 }

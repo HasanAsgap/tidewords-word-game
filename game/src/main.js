@@ -4,9 +4,11 @@
 // charges and tide-rescue rewards. Screenshot staging lives in staging.js.
 
 import { makeRng, seedFromUrl } from './random.js';
-import { loadWordSet, loadPrefixes, isWord } from './words.js';
-import { createBoard, washTide, redealTopRows, placeGolden, isAdjacent, enumerateBoardWords, drawLetter, fixBoard, isInWashZone, shiftIndexAfterTide } from './board.js';
+import { loadWordSet, loadPrefixes, loadCommonWords, isWord } from './words.js';
+import { createBoard, washTide, redealTopRows, placeGolden, isAdjacent, enumerateBoardWords, drawLetter, fixBoard, isInWashZone } from './board.js';
 import { createTide, tickTide, tideUrgent, tideEnterUrgent, tideFraction, tidePushBack } from './tide.js';
+import { rescueValue, tideIntervalFor, missedWords, TIDE_SECONDS } from './rules.js';
+import { loadBest, saveBest } from './best.js';
 import { scoreBreakdown, formatMultiplier, comboMultiplier } from './scoring.js';
 import { createRenderer } from './render.js';
 import { attachInput } from './input.js';
@@ -16,7 +18,6 @@ import { ensureAudio, playPick, playValid, playInvalid, playTide, playWarning, p
 // main game bundle the player downloads.
 
 const GAME_SECONDS = 120;
-const TIDE_SECONDS = 15; // the tide's first interval; it speeds up later
 const COMBO_WINDOW_SECONDS = 5;
 const MAX_ANCHOR_CHARGES = 2; // a player can bank at most two anchors
 
@@ -26,6 +27,9 @@ const seed = seedFromUrl();
 
 let wordSet = null;
 let prefixes = null; // every string that starts at least one real word (words.js)
+let commonWords = null; // the ~3,800 most frequent words (words.js): the
+// end screen's missed-word highlights are drawn from this subset, so the
+// player only ever sees ordinary, recognisable words there.
 let renderer = null;
 let state = 'loading'; // loading | start | playing | ended
 let gameOver = false; // true once the game has ended: input is blocked
@@ -60,6 +64,18 @@ let anchorMode = false; // true while the player is choosing a tile to anchor
 let anchorFreezeLeft = 0;
 const ANCHOR_FREEZE_SECONDS = 2.5;
 let helpOpen = false; // true while the help panel is open: the clock pauses
+// Whether the tide has been fought back since the last wash. An
+// unrescued tide has real teeth: it breaks the active combo chain and
+// washes the golden tile away without replacing it (see doTide). A
+// rescue word sets this; the wash clears it.
+let tideRescued = false;
+// Calling the tide early is a trade-off, not a free reroll: it resets
+// the combo chain, costs 2 seconds of round clock, and needs 8 seconds
+// to recharge before it can be called again — so it escapes a truly dead
+// board instead of farming fresh letters and golden tiles.
+let callTideCooldown = 0;
+const CALL_TIDE_COOLDOWN_SECONDS = 8;
+const CALL_TIDE_CLOCK_COST_SECONDS = 2;
 // Every setTimeout this file schedules is tagged with the round it belongs
 // to. Starting a new game bumps roundId, so a stale callback (a wash
 // finishing after a restart, an anchor clearing after a new game) can never
@@ -150,6 +166,9 @@ function refreshHud() {
     comboTotal: COMBO_WINDOW_SECONDS,
     foundCount: found.length,
     anchorCharges,
+    rescues,
+    maxCombo,
+    tideCooldown: callTideCooldown,
   });
 }
 
@@ -187,28 +206,6 @@ function setHelpOpen(open) {
   if (open === helpOpen) return;
   helpOpen = open;
   renderer.setHelp(open);
-}
-
-// A "rescue word" is one that fights the tide — and how hard it fights
-// scales with its length: 5+ letters anywhere push the tide back 4
-// seconds, 4+ letters using a tile in the wash zone push it back 2. A
-// 3-letter word never rescues, however it touches the wash zone: cheap
-// 3-letter spam (ARE, EAR, AIR) must not stall the tide forever. The
-// rescue also earns an anchor charge, so play — not the clock — decides
-// how long a letter survives.
-function rescueValue(word, indices) {
-  if (word.length >= 5) return 4;
-  if (word.length >= 4 && indices.some((i) => isInWashZone(i))) return 2;
-  return 0;
-}
-
-// The tide speeds up as the round goes on: 15s for the first 40 seconds,
-// 12s for the next 40, 10s for the last 40 — minute two builds tension
-// instead of running flat on the same metronome.
-function tideIntervalFor(elapsedSeconds) {
-  if (elapsedSeconds >= 80) return 10;
-  if (elapsedSeconds >= 40) return 12;
-  return TIDE_SECONDS;
 }
 
 // Lock letters against the next tide: the tide becomes a decision (which
@@ -338,15 +335,18 @@ function turnOverTiles(usedIndices) {
       anchorIndices.delete(i);
       board.cells[i].anchored = false;
     }
-    board.cells[i] = { letter: drawLetter(rng), golden: false, anchored: false };
   }
-  fixBoard(board, rng);
-  if (countWords(board, 4, 3) < 3) {
+  // The fresh letters respect the board guards (fixBoard: vowel ratio,
+  // duplicate caps, rare-letter caps), and the board must still hold
+  // several playable 4+ letter words — if a redraw leaves fewer than 3,
+  // the replaced tiles are drawn again, up to 4 attempts (matching the
+  // post-tide redeal in doTide()).
+  for (let attempt = 0; attempt < 4; attempt++) {
     for (const i of usedIndices) {
-      if (board.cells[i].golden || board.cells[i].anchored) continue;
       board.cells[i] = { letter: drawLetter(rng), golden: false, anchored: false };
     }
     fixBoard(board, rng);
+    if (countWords(board, 4, 3) >= 3) break;
   }
 }
 
@@ -429,11 +429,19 @@ function submitWord() {
   // A rescue word fights the tide: it pushes the tide back (2s for a
   // 4-letter wash-zone word, 4s for a 5+ letter word) and earns an anchor
   // charge (up to the 2-charge bank), so the player who spells well gets
-  // to decide which letters live.
+  // to decide which letters live. It also marks the tide as rescued: the
+  // next wash keeps the combo alive and re-picks the golden tile (see
+  // doTide). And when an earlier unrescued tide washed the golden away,
+  // a rescue word brings it back right away.
   let note;
   if (rescue) {
     rescues++;
+    tideRescued = true;
     tidePushBack(tide, rescueSecs);
+    if (board.goldenIndex === -1) {
+      placeGolden(board, rng);
+      renderer.pulseGolden(board.goldenIndex);
+    }
     const before = anchorCharges;
     anchorCharges = Math.min(anchorCharges + 1, MAX_ANCHOR_CHARGES);
     const gain = anchorCharges > before ? ' +1 anchor charge' : ' (anchor bank full)';
@@ -458,42 +466,56 @@ function submitWord() {
 // over at once. It ends the current countdown early — the next tide
 // starts a fresh interval from the moment the wash lands (tickTide
 // resets the clock when it fires, so setting left near zero is enough).
+//
+// Calling the tide is a trade-off, not a free reroll: it resets the
+// combo chain, costs 2 seconds of round clock, and needs 8 seconds to
+// recharge. A player who spams it to fish for golden tiles pays for
+// every wash in combo and clock, so it escapes a truly dead board
+// instead of farming fresh letters.
 function callTide() {
   if (state !== 'playing' || gameOver || tideAnimating) return;
   if (helpOpen) return;
+  if (callTideCooldown > 0) {
+    renderer.setNote(`CALL TIDE is recharging — ${Math.ceil(callTideCooldown)}s left.`);
+    return;
+  }
+  chain = 0;
+  comboLeft = 0;
+  timeLeft = Math.max(0, timeLeft - CALL_TIDE_CLOCK_COST_SECONDS);
+  callTideCooldown = CALL_TIDE_COOLDOWN_SECONDS;
   tide.left = 0.01;
+  refreshHud();
+  if (timeLeft <= 0) {
+    endGame();
+  }
 }
 
 function doTide() {
   playTide();
-  // A word picked entirely above the waterline rides the tide down two
-  // rows instead of being wiped: its tiles fall, so its indices move +10.
-  // A word that touched the washed rows is broken and cleared. An anchored
-  // tile in the wash zone stays where it is. A pick is also cancelled
-  // outright when one of its tiles would land on an anchored tile (the
-  // anchored letter would overwrite the picked one) — the word must never
-  // silently mutate under the player.
+  // The tide has real teeth: a wash nobody fought back for breaks the
+  // active combo chain and washes the golden tile away without replacing
+  // it. A rescued tide keeps the combo alive and re-picks the golden.
+  // The combo break is decided now, before the wash lands, so the note
+  // can say so — the chain is already gone by the time the new board
+  // paints.
+  const rescued = tideRescued;
+  const comboBroken = !rescued && chain > 0;
+  if (!rescued) {
+    chain = 0;
+    comboLeft = 0;
+  }
+  tideRescued = false;
+  // A word picked entirely above the waterline rides the tide down
+  // instead of being wiped: its tiles fall, so their indices move. A
+  // word that touched the washed rows is broken and cleared. An anchored
+  // tile in the wash zone stays where it is. The exact landing spots are
+  // only known once the wash runs (an anchor in the wash zone changes
+  // where the tiles above it land), so the pick is remapped INSIDE the
+  // wash callback from the index map washTide returns — never from a
+  // blind "+10" prediction made before the wash.
   const hadPick = picked.length > 0;
   const wordBefore = hadPick ? currentWord() : '';
-  let pickSurvives = false;
-  if (hadPick) {
-    const mapped = [];
-    pickSurvives = true;
-    for (const i of picked) {
-      if (anchorIndices.has(i) && isInWashZone(i)) {
-        mapped.push(i);
-      } else if (!isInWashZone(i)) {
-        const target = shiftIndexAfterTide(i);
-        if (anchorIndices.has(target)) pickSurvives = false;
-        else mapped.push(target);
-      } else {
-        pickSurvives = false;
-      }
-      if (!pickSurvives) break;
-    }
-    if (pickSurvives) picked = mapped;
-    else picked = [];
-  }
+  const pickedBefore = [...picked];
   const savedAnchors = [...anchorIndices];
   const savedLetters = savedAnchors.map((i) => board.cells[i].letter);
   anchorIndices = new Set();
@@ -501,101 +523,75 @@ function doTide() {
   tideAnimating = true;
   renderer.washFlash(board, () => {
     if (round !== roundId) return;
-    washTide(board, rng, new Set(savedAnchors));
+    const indexMap = washTide(board, rng, new Set(savedAnchors), rescued);
     // A wash must never leave a dead board: if fewer than 3 real words of
     // 4+ letters survive, redeal the two fresh rows and check again.
     for (let attempt = 0; attempt < 3 && countWords(board, 4, 3) < 3; attempt++) {
       redealTopRows(board, rng);
     }
-    // The wash and the redeal can rewrite a tile the surviving pick was
-    // standing on (a picked tile mapping onto the anchored tile, or a
-    // tile redrawn by the board fixer). If the word no longer reads the
-    // same, the pick is broken and must be cancelled — otherwise the
-    // player is holding a word that silently mutated.
-    if (pickSurvives && hadPick) {
-      const wordAfter = picked.map((i) => board.cells[i].letter.toUpperCase()).join('');
-      if (wordAfter !== wordBefore) {
-        picked = [];
-        pickSurvives = false;
-        renderer.setWordPreview('', '');
-        renderer.setNote('The tide washed your letters away — pick a fresh word! New golden letter on the board.');
+    // Remap the pick from the wash's own index map: every surviving tile
+    // lands exactly where the column put it, and a tile the wash took
+    // breaks the word. The redeal only touches the two fresh top rows,
+    // so it can never move a picked tile — but the board fixer inside
+    // the wash can redraw a letter, so the word is still checked
+    // afterwards: if it no longer reads the same, the pick is broken
+    // and must be cancelled, otherwise the player is holding a word
+    // that silently mutated.
+    let pickSurvives = false;
+    if (hadPick) {
+      const mapped = [];
+      pickSurvives = true;
+      for (const i of pickedBefore) {
+        const target = indexMap.get(i);
+        if (target === undefined || target === -1) {
+          pickSurvives = false;
+          break;
+        }
+        mapped.push(target);
       }
+      if (pickSurvives) {
+        picked = mapped;
+        const wordAfter = picked.map((i) => board.cells[i].letter.toUpperCase()).join('');
+        if (wordAfter !== wordBefore) pickSurvives = false;
+      }
+      if (!pickSurvives) picked = [];
     }
+    // The anchors are consumed by the tide they survived: their flags
+    // clear right now, the moment the wash lands — the anchor is spent.
+    // The saved letters stay visible for a moment through a CSS flash
+    // class on the tile (not through the board flag), so calling the
+    // tide again immediately can never skip the wash flash on a tile
+    // whose anchor is already gone.
+    for (const i of savedAnchors) board.cells[i].anchored = false;
     renderer.paintBoard(board, picked);
     renderer.dropIn(board);
     renderer.flashBlocked(board);
+    renderer.flashSpentAnchors(savedAnchors);
     if (pickSurvives) refreshPreview();
+    else renderer.setWordPreview('', '');
     tideAnimating = false;
     renderer.pulseGolden(board.goldenIndex);
-    // The anchors are consumed by the tide they survived: clear their
-    // flags a moment later, once the player has seen the saved letters
-    // stay put. Only the anchors THIS tide saved are cleared — an anchor
-    // placed in the meantime keeps its flag.
-    if (savedAnchors.length > 0) {
-      setTimeout(() => {
-        if (round !== roundId) return;
-        for (const i of savedAnchors) {
-          if (!anchorIndices.has(i)) board.cells[i].anchored = false;
-        }
-        renderer.paintBoard(board, picked);
-      }, 1200);
-    }
+    // The preview is only cleared when the pick was broken by the wash.
+    // A pick that rode the tide down keeps its word on screen through
+    // the 450ms wash — clearing it first would flash an empty preview
+    // mid-drag. The note says what the wash did, and appends the stakes:
+    // an unrescued tide broke the combo, and the golden letter washed
+    // away with it.
+    let note;
+    if (pickSurvives) note = 'Your word rode the tide down — keep spelling!';
+    else if (hadPick) note = 'The tide washed your letters away — pick a fresh word!';
+    else if (savedAnchors.length > 0) note = `The tide washed in — your anchored ${savedLetters.map((l) => `"${l}"`).join(' and ')} survived!`;
+    else note = 'The tide washed in — fresh letters on top!';
+    if (comboBroken) note += ' The unrescued tide broke your combo!';
+    if (!rescued && board.goldenIndex === -1) note += ' The golden letter washed away — spell a rescue word to bring it back.';
+    renderer.setNote(note);
+    refreshHud();
   });
   // The wash ends any anchor-mode selection: a tap after the wash must
   // pick a letter, not silently anchor one the player did not mean to.
   anchorMode = false;
   anchorFreezeLeft = 0;
   renderer.setAnchorMode(false);
-  // The preview is only cleared when the pick was broken by the wash. A
-  // pick that rode the tide down keeps its word on screen through the
-  // 450ms wash — clearing it first would flash an empty preview mid-drag.
-  if (!pickSurvives) renderer.setWordPreview('', '');
-  renderer.setNote(
-    pickSurvives
-      ? 'Your word rode the tide down — keep spelling!'
-      : hadPick
-        ? 'The tide washed your letters away — pick a fresh word! New golden letter on the board.'
-        : savedAnchors.length > 0
-          ? `The tide washed in — your anchored ${savedLetters.map((l) => `"${l}"`).join(' and ')} survived! New golden letter on the board.`
-          : 'The tide washed in — fresh letters on top! New golden letter on the board.',
-  );
-}
-
-// The high-scoring words the player never found on the final board — the
-// end screen's "words you missed", a reason to play again. Found words
-// are excluded, so nothing the player already spelled shows up here. The
-// whole board is enumerated once with the prefix-pruned solver (a few
-// milliseconds), every find is scored, and near-duplicates are collapsed
-// by stem: DANCERS / DANCER / DANCE share the prefix DANC and are the
-// same find, so only the best-scoring one survives. The end screen shows
-// 3 genuinely distinct high scorers, prioritising golden-tile and
-// rare-letter words (they score highest, so they sort first).
-function missedWords(count) {
-  const foundLower = new Set([...foundWords].map((w) => w.toLowerCase()));
-  const scored = enumerateBoardWords(board, wordSet, prefixes, 4, 12)
-    .filter((entry) => !foundLower.has(entry.word))
-    .map((entry) => {
-      const letters = entry.path.map((i) => board.cells[i].letter);
-      const points = scoreBreakdown(entry.word.toUpperCase(), entry.path.includes(board.goldenIndex), 0, letters).points;
-      return { word: entry.word.toUpperCase(), points };
-    })
-    .sort((a, b) => b.points - a.points);
-  // Dedupe by stem: two words that share a prefix of 4+ letters (or one
-  // is a prefix of the other) are morphological clones of the same find.
-  const out = [];
-  for (const candidate of scored) {
-    if (out.length >= count) break;
-    const clone = out.some((kept) => {
-      const a = candidate.word.toLowerCase();
-      const b = kept.word.toLowerCase();
-      if (a.startsWith(b) || b.startsWith(a)) return true;
-      let shared = 0;
-      while (shared < Math.min(a.length, b.length) && a[shared] === b[shared]) shared++;
-      return shared >= 4;
-    });
-    if (!clone) out.push(candidate);
-  }
-  return out;
 }
 
 function endGame() {
@@ -604,15 +600,9 @@ function endGame() {
   stopTimer();
   playEnd();
   // Personal bests survive across rounds in localStorage: the best score
-  // and the longest word this browser has ever seen. A missing or
-  // unreadable store just means the bests stay per-round.
-  let personalBest = { score: 0, longest: '' };
-  try {
-    const raw = localStorage.getItem('tidewords-best');
-    if (raw) personalBest = JSON.parse(raw);
-  } catch {
-    personalBest = { score: 0, longest: '' };
-  }
+  // and the longest word this browser has ever seen (see best.js — a
+  // missing or unreadable store just means the bests stay per-round).
+  const personalBest = loadBest();
   // The badges are computed BEFORE the stored bests are updated, so a
   // new record is still visible as one: the end screen shows "NEW BEST"
   // next to Total score / Longest word instead of repeating the same
@@ -621,12 +611,7 @@ function endGame() {
   const isNewLongest = longest.length > (personalBest.longest || '').length;
   if (isNewBest) personalBest.score = score;
   if (isNewLongest) personalBest.longest = longest;
-  try {
-    localStorage.setItem('tidewords-best', JSON.stringify(personalBest));
-  } catch {
-    // Storage can be unavailable (private mode, grader sandbox) — the
-    // round's own stats still show.
-  }
+  saveBest(personalBest);
   renderer.fillEndStats({
     score,
     words: found.length,
@@ -637,7 +622,7 @@ function endGame() {
     isNewLongest,
     rescues,
     maxCombo,
-    missed: missedWords(3),
+    missed: missedWords(board, wordSet, prefixes, commonWords, foundWords, 3),
   });
   renderer.showScreen('end');
 }
@@ -651,6 +636,10 @@ function tick() {
   // exactly one countdown, and it is paused-aware by construction.
   if (tideAnimating || helpOpen) return;
   timeLeft -= 0.1;
+  // The Call Tide recharge drains with the game clock: it pauses during
+  // the wash animation and while help is open, like everything else the
+  // clock owns, so 8 seconds of recharge means 8 seconds of play.
+  if (callTideCooldown > 0) callTideCooldown = Math.max(0, callTideCooldown - 0.1);
   if (comboLeft > 0) {
     // Anchor mode freezes the combo window for a short grace (2.5s) while
     // the player chooses a tile to save — the tide clock above keeps
@@ -706,6 +695,8 @@ function startGame(gameSeed) {
   anchorIndices = new Set();
   anchorMode = false;
   anchorFreezeLeft = 0;
+  tideRescued = false;
+  callTideCooldown = 0;
   gameOver = false;
   helpOpen = false;
   renderer.setAnchorMode(false);
@@ -735,6 +726,7 @@ const stagingApi = {
   refreshHud,
   getBoard: () => board,
   getWordSet: () => wordSet,
+  getPrefixes: () => prefixes,
   getState: () => state,
   setTimeLeft: (n) => { timeLeft = n; },
   setTideLeft: (n) => { if (tide) tide.left = n; },
@@ -744,6 +736,7 @@ async function init() {
   renderer = createRenderer();
   wordSet = await loadWordSet();
   prefixes = await loadPrefixes();
+  commonWords = await loadCommonWords();
 
   // A fresh board behind the start screen so the game is ready instantly.
   rng = makeRng(seed);
@@ -755,6 +748,10 @@ async function init() {
     submit: submitWord,
     clear: () => clearPick(),
     pop: popPick,
+    // The input layer needs the current pick to count a drag accurately:
+    // a tile only joins the drag when the pick accepted it AND it was
+    // not already picked (a backtrack adds no new tile).
+    getPicked: () => [...picked],
     // Escape unwinds one layer at a time: close help first, then cancel
     // anchor mode, and only then clear the pick.
     cancel: () => {
@@ -828,6 +825,8 @@ async function init() {
       tideInterval: tide ? tide.interval : 0,
       rescues,
       maxCombo,
+      tideRescued,
+      callTideCooldown: Math.round(callTideCooldown * 10) / 10,
     }),
     startGame,
     submitWord,
@@ -836,6 +835,8 @@ async function init() {
     toggleAnchorMode,
     callTide,
     stopTimer,
+    setTideLeft: (n) => { if (tide) tide.left = n; },
+    setTimeLeft: (n) => { timeLeft = n; },
   };
 }
 

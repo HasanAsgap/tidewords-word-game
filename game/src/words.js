@@ -32,6 +32,28 @@ export async function loadWordSet() {
   return words;
 }
 
+// The common-word subset for the end screen's "words you missed": the
+// ~3,900 most frequent English words, in frequency order. A missed-word
+// highlight is drawn from this subset whenever it yields enough finds, so
+// the end screen can only ever show ordinary, recognisable words — never
+// a rare-letter oddity that happens to score high. The game dictionary
+// (words.txt) is wider than this list; the subset only governs what the
+// end screen highlights.
+let cachedCommon = null;
+
+export async function loadCommonWords() {
+  if (cachedCommon) return cachedCommon;
+  const res = await fetch('src/freq.txt');
+  const text = await res.text();
+  const set = new Set();
+  for (const line of text.split('\n')) {
+    const word = line.trim().toLowerCase();
+    if (word.length >= 3) set.add(word);
+  }
+  cachedCommon = set;
+  return cachedCommon;
+}
+
 // The prefix set for the board solver: every string that starts at least
 // one real word. A depth-first board walk checks it at every step and
 // prunes the branch immediately when the letters stop being a prefix, so

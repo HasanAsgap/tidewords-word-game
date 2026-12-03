@@ -51,8 +51,15 @@ export function attachInput(callbacks) {
     const index = tileAt(event.clientX, event.clientY);
     if (index >= 0 && index !== lastTile) {
       lastTile = index;
-      dragTiles.add(index);
-      callbacks.pick(index, 'drag');
+      // Only count a tile in this drag when the game actually accepted
+      // it: a tile the pick rejected (non-adjacent, or a tap-pick drift)
+      // must never inflate the drag span and auto-submit a word the
+      // player did not drag. A backtrack is accepted by the pick (it pops
+      // a letter) but adds no NEW tile, so it is not counted either —
+      // dragTiles only ever holds tiles this drag newly picked.
+      const before = typeof callbacks.getPicked === 'function' ? callbacks.getPicked() : null;
+      const ok = callbacks.pick(index, 'drag');
+      if (ok && before && !before.includes(index)) dragTiles.add(index);
     }
   }
 
@@ -87,9 +94,19 @@ export function attachInput(callbacks) {
     callbacks.endPick(dragTiles.size);
   }
 
+  // An OS touch interruption (incoming call, notification shade) fires
+  // pointercancel, not pointerup: without this the drag stays stuck on
+  // and the next tap is read as a continuation of a dead drag. A
+  // cancelled gesture never submits — it simply ends.
+  function onCancel() {
+    dragging = false;
+    dragTiles = new Set();
+  }
+
   document.addEventListener('keydown', onKey);
   document.addEventListener('pointermove', onMove);
   document.addEventListener('pointerup', onDocumentUp);
+  document.addEventListener('pointercancel', onCancel);
 
   return {
     tileHandlers: { down: onDown, up: onUp },
@@ -97,6 +114,7 @@ export function attachInput(callbacks) {
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('pointermove', onMove);
       document.removeEventListener('pointerup', onDocumentUp);
+      document.removeEventListener('pointercancel', onCancel);
     },
   };
 }

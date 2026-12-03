@@ -29,8 +29,11 @@ export function createRenderer() {
     comboFill: $('combo-fill'),
     anchorBtn: $('btn-anchor'),
     anchorCount: $('anchor-count'),
+    tideBtn: $('btn-tide'),
     foundList: $('found-list'),
     foundCount: $('found-count'),
+    sideRescues: $('side-rescues'),
+    sideCombo: $('side-combo'),
     help: $('help-panel'),
     helpBackdrop: $('help-backdrop'),
     floatLayer: $('float-layer'),
@@ -91,16 +94,20 @@ export function createRenderer() {
   // a glance. The overlay sits above the board and never takes pointer
   // events. The segments join tile EDGES, not centres: each one stops
   // short of the letter at both ends, so the line lives in the gap
-  // between tiles and never strikes through a letter. Diagonal segments
-  // get a much longer inset than orthogonal ones (0.66 of a tile instead
-  // of 0.34): a diagonal runs through the tile's corner, where the golden
-  // x3 badge sits — the segment must end beyond the badge to stay in the
-  // gutter. The step order lives in small badges tucked into the top-left
-  // corner of each picked tile (opposite the x3 badge top-right and the
-  // point pip bottom-right), so the letter itself is never covered: an
-  // opaque dot dead-centre over a tile hides the very letter the player
-  // is spelling. The last pick is remembered so a window resize redraws
-  // the path at the new tile positions instead of leaving it stale.
+  // between tiles and never strikes through a letter or a badge. The
+  // diagonal inset is 0.48 of a tile (orthogonal 0.34): a diagonal runs
+  // through the tile's corner, so it needs a longer inset — but the
+  // round-6 inset of 0.66 shrank all-diagonal words down to ~15px corner
+  // ticks that were practically invisible, while 0.48 leaves a clearly
+  // visible ~50px line in the gutter. The golden x3 badge sits at the
+  // TOP-CENTRE of its tile now (see style.css), off the diagonal, so a
+  // 0.48 diagonal segment clears it. The step order lives in small
+  // badges tucked into the top-left corner of each picked tile (opposite
+  // the x3 badge top-centre and the point pip bottom-right), so the
+  // letter itself is never covered: an opaque dot dead-centre over a
+  // tile hides the very letter the player is spelling. The last pick is
+  // remembered so a window resize redraws the path at the new tile
+  // positions instead of leaving it stale.
   let lastPicked = [];
 
   function drawPath(picked) {
@@ -122,17 +129,18 @@ export function createRenderer() {
       const len = Math.hypot(dx, dy) || 1;
       const ux = dx / len;
       const uy = dy / len;
-      // A diagonal segment needs a much longer inset (0.66 of a tile)
-      // than an orthogonal one (0.34): a diagonal runs straight through
-      // the tile's corner, where the golden x3 badge sits — the badge's
-      // near edge is ~0.50 tile-widths from the centre along the diagonal
-      // and its far edge ~0.63, so a 0.42 inset still strikes straight
-      // across it. At 0.66 both ends stop beyond the badge, and the
-      // segment lives strictly in the inter-tile gutter between the two
-      // tiles. An orthogonal segment runs down the tile's centre line, so
-      // it never goes near a corner badge and 0.34 is enough.
+      // A diagonal segment needs a longer inset (0.48 of a tile) than
+      // an orthogonal one (0.34): a diagonal runs straight through the
+      // tile's corner, and the corner is where the badges live. At 0.48
+      // the segment still spans ~50px of gutter between diagonal
+      // neighbours — clearly visible — while staying clear of the
+      // top-centre x3 badge and the bottom-right point pip. (0.66, the
+      // round-6 value, left only ~15px ticks.) An orthogonal segment
+      // runs down the tile's centre line, so it never goes near a corner
+      // badge and 0.34 is enough — and it stops well short of the
+      // top-centre badge, which sits ~0.5 tile-widths from the centre.
       const diagonal = Math.abs(dx) > 1 && Math.abs(dy) > 1;
-      const inset = (diagonal ? 0.66 : 0.34) * Math.min(w1, w2);
+      const inset = (diagonal ? 0.48 : 0.34) * Math.min(w1, w2);
       const line = document.createElementNS(NS, 'line');
       line.setAttribute('x1', x1 + ux * inset);
       line.setAttribute('y1', y1 + uy * inset);
@@ -250,6 +258,26 @@ export function createRenderer() {
     }, 900);
   }
 
+  // Flash the tiles whose anchors were spent by the wash: the anchor is
+  // consumed the moment the wash lands (its board flag clears at once),
+  // but the saved letter stays marked for a moment through this CSS
+  // class — an anchor badge plus a gold ring — so the player still sees
+  // which letters the tide could not take. The class is purely visual:
+  // it never touches board state, so calling the tide again immediately
+  // can never skip a wash flash on a tile whose anchor is already gone.
+  function flashSpentAnchors(indices) {
+    if (!indices || indices.length === 0) return;
+    const tiles = els.board.children;
+    for (const i of indices) {
+      if (tiles[i]) tiles[i].classList.add('anchor-spent');
+    }
+    setTimeout(() => {
+      for (const i of indices) {
+        if (tiles[i]) tiles[i].classList.remove('anchor-spent');
+      }
+    }, 1200);
+  }
+
   // Pulse the new golden tile for a second so the player sees it moved.
   function pulseGolden(index) {
     const tiles = els.board.children;
@@ -337,6 +365,24 @@ export function createRenderer() {
     if (els.anchorBtn && typeof hud.anchorCharges === 'number') {
       if (els.anchorCount) els.anchorCount.textContent = `×${hud.anchorCharges}`;
       els.anchorBtn.disabled = hud.anchorCharges <= 0;
+    }
+    // CALL TIDE shows its recharge: while it cools down the button is
+    // disabled and counts down, so the cost of the last wash is visible
+    // instead of a silently dead button.
+    if (els.tideBtn && typeof hud.tideCooldown === 'number') {
+      const cd = hud.tideCooldown;
+      els.tideBtn.disabled = cd > 0;
+      els.tideBtn.textContent = cd > 0 ? `CALL TIDE (${Math.ceil(cd)}s)` : 'CALL TIDE';
+    }
+    // The round guide in the side column stays live: how many rescue
+    // words this round has earned, and the best combo multiplier so far.
+    if (els.sideRescues && typeof hud.rescues === 'number') {
+      els.sideRescues.textContent = String(hud.rescues);
+    }
+    if (els.sideCombo && typeof hud.maxCombo === 'number') {
+      els.sideCombo.textContent = hud.maxCombo > 0
+        ? `×${formatMultiplier(comboMultiplier(hud.maxCombo))}`
+        : '—';
     }
   }
 
@@ -455,6 +501,7 @@ export function createRenderer() {
     dropIn,
     dropInTiles,
     flashBlocked,
+    flashSpentAnchors,
     pulseGolden,
     setWordPreview,
     setNote,

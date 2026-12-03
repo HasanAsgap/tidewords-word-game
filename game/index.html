@@ -25,11 +25,11 @@
       <div class="callouts">
         <div class="callout">
           <svg viewBox="0 0 24 24" fill="none" stroke="#0b6e66" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="8.5" y="14" width="7" height="7" rx="1.5"/><path d="M6.5 10l5.5 4"/><path d="M17.5 10l-5.5 4"/></svg>
-          <span><strong>Spell words</strong>Drag or tap touching letters to spell words. Spelled tiles are replaced by fresh letters.</span>
+          <span><strong>Spell words</strong>Drag or tap touching letters to spell words of 3+ letters (5+ scores double). Spelled tiles are replaced by fresh letters.</span>
         </div>
         <div class="callout">
           <svg viewBox="0 0 24 24" fill="none" stroke="#2c6ea8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12c2.5-2.5 5-2.5 7.5 0s5 2.5 7.5 0 4-2 5-1"/><path d="M2 17c2.5-2.5 5-2.5 7.5 0s5 2.5 7.5 0 4-2 5-1"/><path d="M2 7c2.5-2.5 5-2.5 7.5 0s5 2.5 7.5 0 4-2 5-1"/></svg>
-          <span><strong>Fight the tide</strong>The tide washes the bottom rows away — and speeds up. Rescue words push it back; CALL TIDE washes now.</span>
+          <span><strong>Fight the tide</strong>The tide washes the bottom rows away — and speeds up. A rescue word (5+ letters anywhere, or 4+ in the bottom rows) pushes it back &amp; earns an anchor.</span>
         </div>
         <div class="callout">
           <svg viewBox="0 0 24 24" fill="none" stroke="#c98a00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 7.7l5.4-.8z"/></svg>
@@ -40,7 +40,7 @@
           <span><strong>Anchor what matters</strong>Start with 1 charge; rescue words earn more (bank max 2). Tap bottom-row letters to save them.</span>
         </div>
       </div>
-      <p class="controls"><strong>Controls:</strong> mouse or touch to pick &middot; Enter to submit &middot; Esc closes help, then clears. Chain words within 5s (up to &times;2). 2 minutes on the clock.</p>
+      <p class="controls"><strong>Controls:</strong> mouse or touch to pick &middot; Enter to submit &middot; Backspace pops a letter &middot; Esc closes help, cancels anchor, then clears. Chain words within 5s (up to &times;2). 2 minutes on the clock.</p>
       <button id="btn-play" class="big-btn" type="button">PLAY</button>
     </div>
   </section>
@@ -83,12 +83,22 @@
           <h3>Words found</h3>
           <ul id="found-list" class="found-list"></ul>
         </div>
+        <div class="goals-wrap">
+          <h3>Round guide</h3>
+          <ul class="goals-list">
+            <li><strong>Rescue word</strong>5+ letters, or 4+ in the bottom rows</li>
+            <li><strong>Call Tide</strong>costs 2s + your combo &middot; 8s cooldown</li>
+            <li><strong>Unrescued tide</strong>breaks your combo, washes the golden away</li>
+            <li><strong>Tide rescues</strong><span id="side-rescues">0</span></li>
+            <li><strong>Best combo</strong><span id="side-combo">&mdash;</span></li>
+          </ul>
+        </div>
       </div>
     </div>
     <div id="help-backdrop" class="help-backdrop hidden">
       <div id="help-panel" class="help-panel">
         <h2>How to play</h2>
-        <p>Pick touching letters to spell words of 3+ letters, then SUBMIT — or just release a drag of 2+ letters. Every tile prints its point value in the corner: rare letters pay more, and words of 5+ letters score double. Spelling a word replaces its tiles with fresh letters, so the board turns over as you play. Every 15 seconds the tide washes the bottom two rows away and fresh letters drop in — and it speeds up as the round goes on (12s, then 10s). CALL TIDE washes the board right now, when you want fresh letters. <strong>Fight it back:</strong> a rescue word — 5+ letters anywhere (+4s), or 4+ letters using the bottom two rows (+2s) — pushes the tide back and earns an anchor charge. The golden letter triples a word, then moves to a new tile. Words within 5 seconds of each other build a combo multiplier (&times;1.25, &times;1.5, &times;1.75, up to &times;2). ANCHOR costs one charge (you start with 1, bank max 2); tap a letter in the bottom two rows to save it from the next tide — you can anchor more than one. You have 2 minutes. The clock pauses while this panel is open.</p>
+        <p>Pick touching letters to spell words of 3+ letters, then SUBMIT — or just release a drag of 3+ letters (2+ tiles with Qu). Every tile prints its point value in the corner: rare letters pay more, and words of 5+ letters score double. Spelling a word replaces its tiles with fresh letters, so the board turns over as you play. Every 15 seconds the tide washes the bottom two rows away and fresh letters drop in — and it speeds up as the round goes on (12s, then 10s). <strong>The tide has teeth:</strong> an unrescued tide breaks your combo and washes the golden letter away without replacing it. CALL TIDE washes the board right now, when you want fresh letters — it costs 2 seconds of clock and your combo, and needs 8 seconds to recharge. <strong>Fight it back:</strong> a rescue word — 5+ letters anywhere (+4s), or 4+ letters using the bottom two rows (+2s) — pushes the tide back and earns an anchor charge. The golden letter triples a word, then moves to a new tile. Words within 5 seconds of each other build a combo multiplier (&times;1.25, &times;1.5, &times;1.75, up to &times;2). ANCHOR costs one charge (you start with 1, bank max 2); tap a letter in the bottom two rows to save it from the next tide — you can anchor more than one. You have 2 minutes. The clock pauses while this panel is open.</p>
         <button id="btn-close-help" class="action-btn" type="button">GOT IT</button>
       </div>
     </div>
