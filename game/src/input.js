@@ -1,7 +1,8 @@
 // Input for TIDEWORDS.
 // One job: turn mouse and keyboard into picks. Drag across tiles, or tap
-// them one by one; Enter submits, Escape/Backspace clears. It never decides
-// whether a pick is legal — the game does that.
+// them one by one; Enter submits, Escape clears the whole pick,
+// Backspace pops only the last letter. It never decides whether a pick is
+// legal — the game does that.
 //
 // Dragging works by asking the document which tile sits under the pointer
 // (document.elementFromPoint) on every pointer move. It deliberately does
@@ -72,7 +73,10 @@ export function attachInput(callbacks) {
       if (typeof callbacks.cancel === 'function') callbacks.cancel();
       else callbacks.clear();
     } else if (event.key === 'Backspace') {
-      callbacks.clear();
+      // Backspace pops only the last letter, so a typo costs one letter,
+      // not the whole word. Escape still clears the whole pick.
+      if (typeof callbacks.pop === 'function') callbacks.pop();
+      else callbacks.clear();
       event.preventDefault();
     }
   }

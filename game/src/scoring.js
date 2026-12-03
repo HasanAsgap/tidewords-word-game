@@ -52,7 +52,10 @@ export function scoreBreakdown(word, usesGolden, chain, tiles) {
   const lengthMult = word.length >= 5 ? 2 : 1;
   const goldenMult = usesGolden ? 3 : 1;
   const comboMult = comboMultiplier(chain);
-  const points = Math.floor(base * lengthMult * goldenMult * comboMult);
+  // Rounded, not floored: "5 x 3 x 1.5 = 22" (floor of 22.5) reads like
+  // broken maths at a glance. 22.5 rounds to 23, which is what the
+  // formula on screen actually says.
+  const points = Math.round(base * lengthMult * goldenMult * comboMult);
   const parts = [String(base)];
   if (lengthMult > 1) parts.push('x 2');
   if (goldenMult > 1) parts.push('x 3');

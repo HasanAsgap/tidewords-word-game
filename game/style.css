@@ -220,21 +220,34 @@ html, body {
 }
 
 /* ---- word preview ---- */
+/* Fixed height (52px) and no wrapping: swapping between the hint, a
+   word, and a word plus formula plus pills must never move the board
+   below it, and a long word must never wrap to a second line mid-drag. */
 .word-preview {
   background: #fff8e2;
   border: 2px solid #e3cd8f;
   border-radius: 10px;
-  min-height: 52px;
+  height: 52px;
   display: flex;
   align-items: center;
   justify-content: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
   gap: 8px 14px;
   font-size: 30px;
   font-weight: 800;
   letter-spacing: 4px;
   color: #0b2a4a;
   margin-bottom: 4px;
+}
+/* The empty-state hint is a muted 15px line, not the 30px/800 word
+   style: the hint must never wrap or shift the layout. */
+.preview-placeholder {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  color: #7a8a99;
+  white-space: nowrap;
 }
 /* Compact pills in the word preview: what the word is worth at a glance
    — the length bonus, the golden triple, the combo multiplier, a rescue,
@@ -254,6 +267,9 @@ html, body {
 .preview-pill.used { background: #c0392b; color: #fff; }
 /* The live score formula next to the word being built, e.g. "4 x 1.25 = 5". */
 .preview-word { letter-spacing: 4px; }
+/* A long word (9+ letters) drops a size so word + formula + pills still
+   fit on one line without wrapping the preview. */
+.preview-word.long { font-size: 22px; letter-spacing: 2px; }
 .preview-formula {
   font-size: 18px;
   letter-spacing: 0;
@@ -331,6 +347,11 @@ html, body {
      instead of a big scale jump. */
   box-shadow: inset 0 0 0 2px #fff, 0 3px 0 #1a8a80;
   transform: scale(1.02);
+  /* Above the waterline (z-index 2, same as golden/anchored): a picked
+     tile in the bottom rows must read clearly instead of sitting washed
+     out underneath the rising water. Below the path overlay (z-index 4),
+     so the drag line still draws over it. */
+  z-index: 3;
 }
 /* Golden tile: deep gold with a dark outline and a x3 badge, so the 3x
    mechanic reads at a glance instead of looking like a pale tile. The
@@ -400,6 +421,14 @@ html, body {
   from { transform: translateY(-18px); opacity: 0.4; }
   to { transform: translateY(0); opacity: 1; }
 }
+/* An anchored tile that blocked a faller in the wash flashes gold, so
+   the pin holding the column up — and the letter it washed away above
+   it — is visible instead of silent. */
+.tile.anchor-block { animation: blockflash 0.9s ease; }
+@keyframes blockflash {
+  0%, 100% { box-shadow: 0 0 0 3px #2ec4b6, 0 3px 0 #1a8a80; }
+  50% { box-shadow: 0 0 0 5px #f5b301, 0 0 18px rgba(245, 179, 1, 0.9), 0 3px 0 #1a8a80; }
+}
 
 /* Anchor mode: the board says which rows can be anchored — the bottom
    two rows light up with a teal outline and the safe rows dim, so the
@@ -429,16 +458,17 @@ html, body {
    of sea covers the bottom two rows of the board, so the wash is visible on
    the grid itself instead of only in the label above it. The top edge is a
    row of wave crests that slides sideways, so the water reads as moving.
-   The height is two rows (40%) minus the 12 px the crest needs to sit in
-   the gap between Row 3 and Row 4, so the crests never clip Row 3's point
-   values and the anchored tile in Row 4 stays dry. */
+   The height is two rows (40%) minus 14 px, so the 7 px crests sit
+   strictly inside the 6 px grid gap between Row 3 and Row 4: they never
+   clip Row 3's point values or the bottom border of a picked tile there,
+   and the anchored tile in Row 4 stays dry. */
 .waterline {
   display: none;
   position: absolute;
   left: 11px;
   right: 11px;
   bottom: 11px;
-  height: calc(40% - 12px);
+  height: calc(40% - 14px);
   pointer-events: none;
   border-radius: 0 0 10px 10px;
   border-top: 3px solid #bfe9ff;
@@ -450,16 +480,16 @@ html, body {
   position: absolute;
   left: 0;
   right: 0;
-  top: -9px;
-  height: 9px;
-  background-image: radial-gradient(circle at 12px 9px, #bfe9ff 8px, transparent 9px);
-  background-size: 24px 9px;
+  top: -7px;
+  height: 7px;
+  background-image: radial-gradient(circle at 10px 7px, #bfe9ff 6px, transparent 7px);
+  background-size: 20px 7px;
   background-repeat: repeat-x;
   animation: waveSlide 1.4s linear infinite;
 }
 @keyframes waveSlide {
   from { background-position-x: 0; }
-  to { background-position-x: 24px; }
+  to { background-position-x: 20px; }
 }
 #board-wrap.tide-urgent .waterline { display: block; animation: waterRise 0.6s ease; }
 @keyframes waterRise {
@@ -502,13 +532,18 @@ html, body {
   transition: width 0.1s linear;
 }
 
-.actions { display: flex; gap: 10px; margin-top: 4px; }
+.actions { display: flex; gap: 8px; margin-top: 4px; }
 .action-btn {
-  flex: 1;
-  padding: 12px;
-  font-size: 18px;
+  /* flex-basis auto (not 0): each button is at least as wide as its
+     label, so the four-button row — CLEAR / ANCHOR x1 / CALL TIDE /
+     SUBMIT — never wraps the ANCHOR label onto two lines. The free
+     space is still shared equally. */
+  flex: 1 1 auto;
+  padding: 12px 10px;
+  font-size: 16px;
   font-weight: 800;
   letter-spacing: 1px;
+  white-space: nowrap;
   border: none;
   border-radius: 10px;
   background: #dfe9f2;
@@ -517,6 +552,10 @@ html, body {
 }
 .action-btn.primary { background: #2ec4b6; color: #fff; }
 .action-btn:active { transform: translateY(2px); }
+/* Call Tide button: washes the board now, when the player wants fresh
+   letters. Blue like the tide, so it reads as a tide action, not a
+   submit. */
+.action-btn.tide-btn { background: #2c6ea8; color: #fff; }
 /* Anchor button while the player is choosing a tile to save. */
 .action-btn.active { background: #f5b301; color: #3a2a00; box-shadow: 0 0 0 3px #ffe08a; }
 /* Anchor button with no charges left: muted, and it does not look
@@ -525,26 +564,6 @@ html, body {
 .action-btn:disabled:active { transform: none; }
 /* The inline anchor icon inside the ANCHOR button. */
 .anchor-ico { width: 18px; height: 18px; vertical-align: -3px; }
-
-/* Live legend at the top of the side column: the tide countdown and the
-   anchor bank, so the panel is never a dead void mid-round. */
-.legend-wrap {
-  background: #123f63;
-  border-radius: 12px;
-  padding: 10px 14px;
-  margin-bottom: 12px;
-}
-.legend-wrap h3 { margin: 0 0 6px; color: #bfe3ff; font-size: 14px; letter-spacing: 2px; }
-.legend-row {
-  display: flex;
-  justify-content: space-between;
-  font-size: 13px;
-  color: #fff;
-  font-weight: 700;
-  padding: 2px 0;
-}
-.legend-key { color: #7fd4ff; }
-.legend-note { font-size: 12px; color: #bfe3ff; margin: 6px 0 0; line-height: 1.45; }
 
 .found-wrap {
   background: #123f63;
@@ -608,6 +627,20 @@ html, body {
 }
 .stats dt { color: #33505e; font-weight: 700; }
 .stats dd { margin: 0; font-weight: 800; color: #0b2a4a; }
+/* Inline NEW BEST badge on the end screen: a new record shows next to
+   the number it beats instead of repeating the number in its own row. */
+.new-best {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #c98a00;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  vertical-align: 2px;
+}
 
 /* End screen: the words found this game, with their points. */
 .end-words-title { margin: 0 0 6px; font-size: 16px; color: #33505e; }

@@ -4,14 +4,16 @@
 // charges and tide-rescue rewards. Screenshot staging lives in staging.js.
 
 import { makeRng, seedFromUrl } from './random.js';
-import { loadWordSet, isWord } from './words.js';
-import { createBoard, washTide, redealTopRows, placeGolden, isAdjacent, findWordOnBoard, isInWashZone, shiftIndexAfterTide } from './board.js';
-import { createTide, tickTide, tideUrgent, tideEnterUrgent, tideFraction } from './tide.js';
+import { loadWordSet, loadPrefixes, isWord } from './words.js';
+import { createBoard, washTide, redealTopRows, placeGolden, isAdjacent, enumerateBoardWords, drawLetter, fixBoard, isInWashZone, shiftIndexAfterTide } from './board.js';
+import { createTide, tickTide, tideUrgent, tideEnterUrgent, tideFraction, tidePushBack } from './tide.js';
 import { scoreBreakdown, formatMultiplier, comboMultiplier } from './scoring.js';
 import { createRenderer } from './render.js';
 import { attachInput } from './input.js';
 import { ensureAudio, playPick, playValid, playInvalid, playTide, playWarning, playEnd, toggleMute } from './audio.js';
-import { stagePlayShot, stageEndShot } from './staging.js';
+// Screenshot staging is NOT imported statically: it is only needed when
+// ?shot= is present, so it loads lazily in init() and stays out of the
+// main game bundle the player downloads.
 
 const GAME_SECONDS = 120;
 const TIDE_SECONDS = 15; // the tide's first interval; it speeds up later
@@ -23,6 +25,7 @@ const shot = params.get('shot');
 const seed = seedFromUrl();
 
 let wordSet = null;
+let prefixes = null; // every string that starts at least one real word (words.js)
 let renderer = null;
 let state = 'loading'; // loading | start | playing | ended
 let gameOver = false; // true once the game has ended: input is blocked
@@ -50,6 +53,12 @@ let clockId = null;
 let tideAnimating = false;
 let anchorIndices = new Set(); // tiles locked against the next tide
 let anchorMode = false; // true while the player is choosing a tile to anchor
+// Anchor mode freezes the combo window, but only for a short grace: the
+// player gets time to make the signature tactical decision without the
+// 5-second clock draining, and cannot abuse the freeze as an infinite
+// pause. 2.5s of freeze, then the window drains normally again.
+let anchorFreezeLeft = 0;
+const ANCHOR_FREEZE_SECONDS = 2.5;
 let helpOpen = false; // true while the help panel is open: the clock pauses
 // Every setTimeout this file schedules is tagged with the round it belongs
 // to. Starting a new game bumps roundId, so a stale callback (a wash
@@ -114,16 +123,11 @@ function refreshPreview() {
 // Count the distinct playable words of at least minLen letters on the
 // board (up to maxCount). A board with fewer than 3 is redealt, so every
 // game — and every post-tide board — has several real words to find.
+// Enumerating the whole board with the prefix-pruned solver takes a few
+// milliseconds, so this is safe to call inside doTide(): the tide can
+// never stall the main thread on a board search.
 function countWords(boardToCheck, minLen, maxCount) {
-  const exclude = new Set();
-  let n = 0;
-  while (n < maxCount) {
-    const path = findWordOnBoard(boardToCheck, wordSet, minLen, exclude);
-    if (!path) break;
-    exclude.add(path.map((i) => boardToCheck.cells[i].letter.toLowerCase()).join(''));
-    n++;
-  }
-  return n;
+  return Math.min(enumerateBoardWords(boardToCheck, wordSet, prefixes, minLen).length, maxCount);
 }
 
 function refreshHud() {
@@ -159,6 +163,19 @@ function clearPick(silent = false) {
     renderer.setWordPreview('', '');
     renderer.setNote('');
   }
+}
+
+// Backspace pops only the last letter, so a typo costs one letter, not
+// the whole word. (Dragging back over the previous tile does the same;
+// see pickTile.)
+function popPick() {
+  if (state !== 'playing' || gameOver || tideAnimating) return;
+  if (helpOpen) return;
+  if (picked.length === 0) return;
+  picked.pop();
+  playPick(picked.length);
+  renderer.paintBoard(board, picked);
+  refreshPreview();
 }
 
 // Open or close the help panel. The clock (and the tide, and the combo
@@ -240,8 +257,13 @@ function toggleAnchorMode() {
   anchorMode = !anchorMode;
   renderer.setAnchorMode(anchorMode);
   if (anchorMode) {
+    // Entering anchor mode freezes the combo window for a short grace
+    // (2.5s): the player is making the signature tactical decision, and
+    // the 5-second clock must not drain while they choose a tile.
+    anchorFreezeLeft = ANCHOR_FREEZE_SECONDS;
     renderer.setNote('Tap a bottom-row letter to anchor it — it survives the next tide.');
   } else {
+    anchorFreezeLeft = 0;
     renderer.setNote('');
   }
 }
@@ -268,12 +290,12 @@ function pickTile(index, kind) {
     if (kind === 'drag') {
       if (at === picked.length - 2) {
         picked.pop();
-        playPick();
+        playPick(picked.length);
       }
     } else if (at === picked.length - 1) {
       // Tapping the last picked tile steps back one letter.
       picked.pop();
-      playPick();
+      playPick(picked.length);
     }
     renderer.paintBoard(board, picked);
     refreshPreview();
@@ -281,7 +303,7 @@ function pickTile(index, kind) {
   }
   if (picked.length > 0 && !isAdjacent(picked[picked.length - 1], index)) return false;
   picked.push(index);
-  playPick();
+  playPick(picked.length);
   renderer.paintBoard(board, picked);
   refreshPreview();
   return true;
@@ -296,6 +318,36 @@ function endPick(dragSpan) {
   if (state !== 'playing' || gameOver || tideAnimating) return;
   if (helpOpen) return;
   if ((dragSpan || 0) >= 2 && currentWord().length >= 3) submitWord();
+}
+
+// Spelling a word turns the board over: every tile the word used is
+// replaced by a fresh letter dropping in. Letters are finite now —
+// spelling a word spends its tiles, so a good cluster drains and fresh
+// letters arrive because the player spelled, not because they waited for
+// the tide. Stalling the tide protects an active setup instead of freezing
+// a dead grid, and camping one static cluster to spam morphological
+// variants stops working (the variants' tiles are gone after the first
+// word). A used anchored tile loses its anchor: the anchor was spent
+// saving it once. The fresh letters respect the board guards (fixBoard:
+// vowel ratio, duplicate caps), and the board must still hold several
+// playable 4+ letter words — if the first redraw leaves fewer than 3, the
+// replaced tiles are drawn once more.
+function turnOverTiles(usedIndices) {
+  for (const i of usedIndices) {
+    if (anchorIndices.has(i)) {
+      anchorIndices.delete(i);
+      board.cells[i].anchored = false;
+    }
+    board.cells[i] = { letter: drawLetter(rng), golden: false, anchored: false };
+  }
+  fixBoard(board, rng);
+  if (countWords(board, 4, 3) < 3) {
+    for (const i of usedIndices) {
+      if (board.cells[i].golden || board.cells[i].anchored) continue;
+      board.cells[i] = { letter: drawLetter(rng), golden: false, anchored: false };
+    }
+    fixBoard(board, rng);
+  }
 }
 
 function submitWord() {
@@ -360,6 +412,12 @@ function submitWord() {
   renderer.addFoundWord(word, points);
   renderer.floatPoints(`+${points}`);
   renderer.setWordPreview(word, 'valid', breakdown.formula);
+  const usedIndices = [...picked];
+  // The word's tiles turn over first: a used golden tile is consumed
+  // (its fresh letter is drawn here, golden flag cleared), and only then
+  // does the golden move to a fresh tile — never the same tile twice, and
+  // never onto a tile that was just spent.
+  turnOverTiles(usedIndices);
   // The golden tile is consumed by the word that used it: it moves to a
   // fresh tile right away (never the same tile twice), so one golden tile
   // can never be farmed forever by spamming anagrams around it. The new
@@ -375,11 +433,11 @@ function submitWord() {
   let note;
   if (rescue) {
     rescues++;
-    tide.left = Math.min(tide.left + rescueSecs, tide.interval);
+    tidePushBack(tide, rescueSecs);
     const before = anchorCharges;
     anchorCharges = Math.min(anchorCharges + 1, MAX_ANCHOR_CHARGES);
     const gain = anchorCharges > before ? ' +1 anchor charge' : ' (anchor bank full)';
-    note = `🌊 TIDE RESCUE! The tide is pushed back ${rescueSecs}s${gain}.`;
+    note = `TIDE RESCUE! The tide is pushed back ${rescueSecs}s${gain}.`;
     if (chain > 0) note += ` Combo ×${formatMultiplier(breakdown.comboMult)}!`;
   } else if (chain > 0) {
     note = `Combo ×${formatMultiplier(breakdown.comboMult)}! Another word within ${COMBO_WINDOW_SECONDS}s keeps the chain going.`;
@@ -390,7 +448,20 @@ function submitWord() {
   playValid();
   picked = [];
   renderer.paintBoard(board, picked);
+  renderer.dropInTiles(usedIndices);
   refreshHud();
+}
+
+// Call the tide early: wash the board now, when the player wants fresh
+// letters, instead of waiting for the countdown to end. Spelling turns
+// the board over tile by tile; calling the tide turns the whole board
+// over at once. It ends the current countdown early — the next tide
+// starts a fresh interval from the moment the wash lands (tickTide
+// resets the clock when it fires, so setting left near zero is enough).
+function callTide() {
+  if (state !== 'playing' || gameOver || tideAnimating) return;
+  if (helpOpen) return;
+  tide.left = 0.01;
 }
 
 function doTide() {
@@ -452,6 +523,7 @@ function doTide() {
     }
     renderer.paintBoard(board, picked);
     renderer.dropIn(board);
+    renderer.flashBlocked(board);
     if (pickSurvives) refreshPreview();
     tideAnimating = false;
     renderer.pulseGolden(board.goldenIndex);
@@ -472,8 +544,12 @@ function doTide() {
   // The wash ends any anchor-mode selection: a tap after the wash must
   // pick a letter, not silently anchor one the player did not mean to.
   anchorMode = false;
+  anchorFreezeLeft = 0;
   renderer.setAnchorMode(false);
-  renderer.setWordPreview('', '');
+  // The preview is only cleared when the pick was broken by the wash. A
+  // pick that rode the tide down keeps its word on screen through the
+  // 450ms wash — clearing it first would flash an empty preview mid-drag.
+  if (!pickSurvives) renderer.setWordPreview('', '');
   renderer.setNote(
     pickSurvives
       ? 'Your word rode the tide down — keep spelling!'
@@ -487,21 +563,39 @@ function doTide() {
 
 // The high-scoring words the player never found on the final board — the
 // end screen's "words you missed", a reason to play again. Found words
-// are excluded, so nothing the player already spelled shows up here.
+// are excluded, so nothing the player already spelled shows up here. The
+// whole board is enumerated once with the prefix-pruned solver (a few
+// milliseconds), every find is scored, and near-duplicates are collapsed
+// by stem: DANCERS / DANCER / DANCE share the prefix DANC and are the
+// same find, so only the best-scoring one survives. The end screen shows
+// 3 genuinely distinct high scorers, prioritising golden-tile and
+// rare-letter words (they score highest, so they sort first).
 function missedWords(count) {
-  const exclude = new Set([...foundWords].map((w) => w.toLowerCase()));
+  const foundLower = new Set([...foundWords].map((w) => w.toLowerCase()));
+  const scored = enumerateBoardWords(board, wordSet, prefixes, 4, 12)
+    .filter((entry) => !foundLower.has(entry.word))
+    .map((entry) => {
+      const letters = entry.path.map((i) => board.cells[i].letter);
+      const points = scoreBreakdown(entry.word.toUpperCase(), entry.path.includes(board.goldenIndex), 0, letters).points;
+      return { word: entry.word.toUpperCase(), points };
+    })
+    .sort((a, b) => b.points - a.points);
+  // Dedupe by stem: two words that share a prefix of 4+ letters (or one
+  // is a prefix of the other) are morphological clones of the same find.
   const out = [];
-  for (let guard = 0; guard < 10 && out.length < 8; guard++) {
-    const path = findWordOnBoard(board, wordSet, 4, exclude, -1, 7);
-    if (!path) break;
-    const word = path.map((i) => board.cells[i].letter.toUpperCase()).join('');
-    exclude.add(word.toLowerCase());
-    const letters = path.map((i) => board.cells[i].letter);
-    const points = scoreBreakdown(word, path.includes(board.goldenIndex), 0, letters).points;
-    out.push({ word, points });
+  for (const candidate of scored) {
+    if (out.length >= count) break;
+    const clone = out.some((kept) => {
+      const a = candidate.word.toLowerCase();
+      const b = kept.word.toLowerCase();
+      if (a.startsWith(b) || b.startsWith(a)) return true;
+      let shared = 0;
+      while (shared < Math.min(a.length, b.length) && a[shared] === b[shared]) shared++;
+      return shared >= 4;
+    });
+    if (!clone) out.push(candidate);
   }
-  out.sort((a, b) => b.points - a.points);
-  return out.slice(0, count);
+  return out;
 }
 
 function endGame() {
@@ -519,8 +613,14 @@ function endGame() {
   } catch {
     personalBest = { score: 0, longest: '' };
   }
-  if (score > (personalBest.score || 0)) personalBest.score = score;
-  if (longest.length > (personalBest.longest || '').length) personalBest.longest = longest;
+  // The badges are computed BEFORE the stored bests are updated, so a
+  // new record is still visible as one: the end screen shows "NEW BEST"
+  // next to Total score / Longest word instead of repeating the same
+  // numbers twice in their own rows.
+  const isNewBest = score > (personalBest.score || 0);
+  const isNewLongest = longest.length > (personalBest.longest || '').length;
+  if (isNewBest) personalBest.score = score;
+  if (isNewLongest) personalBest.longest = longest;
   try {
     localStorage.setItem('tidewords-best', JSON.stringify(personalBest));
   } catch {
@@ -533,8 +633,8 @@ function endGame() {
     longest,
     best,
     found,
-    personalBest: personalBest.score,
-    longestYet: personalBest.longest,
+    isNewBest,
+    isNewLongest,
     rescues,
     maxCombo,
     missed: missedWords(3),
@@ -552,7 +652,15 @@ function tick() {
   if (tideAnimating || helpOpen) return;
   timeLeft -= 0.1;
   if (comboLeft > 0) {
-    comboLeft = Math.max(0, comboLeft - 0.1);
+    // Anchor mode freezes the combo window for a short grace (2.5s) while
+    // the player chooses a tile to save — the tide clock above keeps
+    // running, only the combo countdown pauses, and only while the grace
+    // budget lasts, so it cannot be abused as an infinite pause.
+    if (anchorMode && anchorFreezeLeft > 0) {
+      anchorFreezeLeft = Math.max(0, anchorFreezeLeft - 0.1);
+    } else {
+      comboLeft = Math.max(0, comboLeft - 0.1);
+    }
     // The moment the window shuts, the chain is gone: the badge never
     // stays frozen on screen after the bar disappears.
     if (comboLeft <= 0) chain = 0;
@@ -597,6 +705,7 @@ function startGame(gameSeed) {
   tideAnimating = false;
   anchorIndices = new Set();
   anchorMode = false;
+  anchorFreezeLeft = 0;
   gameOver = false;
   helpOpen = false;
   renderer.setAnchorMode(false);
@@ -634,6 +743,7 @@ const stagingApi = {
 async function init() {
   renderer = createRenderer();
   wordSet = await loadWordSet();
+  prefixes = await loadPrefixes();
 
   // A fresh board behind the start screen so the game is ready instantly.
   rng = makeRng(seed);
@@ -644,6 +754,7 @@ async function init() {
     endPick,
     submit: submitWord,
     clear: () => clearPick(),
+    pop: popPick,
     // Escape unwinds one layer at a time: close help first, then cancel
     // anchor mode, and only then clear the pick.
     cancel: () => {
@@ -677,6 +788,7 @@ async function init() {
   document.getElementById('btn-submit').addEventListener('click', submitWord);
   document.getElementById('btn-clear').addEventListener('click', () => clearPick());
   document.getElementById('btn-anchor').addEventListener('click', toggleAnchorMode);
+  document.getElementById('btn-tide').addEventListener('click', callTide);
   // Mute toggle: silences every blip until pressed again.
   const muteBtn = document.getElementById('btn-mute');
   if (muteBtn) {
@@ -685,8 +797,14 @@ async function init() {
     });
   }
 
-  if (shot === 'play') stagePlayShot(stagingApi);
-  else if (shot === 'end') stageEndShot(stagingApi);
+  // Screenshot staging loads lazily, only when ?shot= is present: the
+  // staging module is not part of the main game bundle the player
+  // downloads.
+  if (shot === 'play' || shot === 'end') {
+    const { stagePlayShot, stageEndShot } = await import('./staging.js');
+    if (shot === 'play') stagePlayShot(stagingApi);
+    else stageEndShot(stagingApi);
+  }
 
   // A small handle for automated playtesting (not part of the game UI).
   // The board is an array of tile letters (25 entries; a Qu tile is one
@@ -716,6 +834,7 @@ async function init() {
     pickTile,
     anchorTile,
     toggleAnchorMode,
+    callTide,
     stopTimer,
   };
 }

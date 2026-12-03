@@ -29,8 +29,6 @@ export function createRenderer() {
     comboFill: $('combo-fill'),
     anchorBtn: $('btn-anchor'),
     anchorCount: $('anchor-count'),
-    legendTide: $('legend-tide'),
-    legendAnchors: $('legend-anchors'),
     foundList: $('found-list'),
     foundCount: $('found-count'),
     help: $('help-panel'),
@@ -40,8 +38,6 @@ export function createRenderer() {
     endWords: $('end-words'),
     endLongest: $('end-longest'),
     endBest: $('end-best'),
-    endPersonalBest: $('end-personal-best'),
-    endLongestYet: $('end-longest-yet'),
     endRescues: $('end-rescues'),
     endMaxCombo: $('end-max-combo'),
     endWordsList: $('end-words-list'),
@@ -94,14 +90,17 @@ export function createRenderer() {
   // Draw the path that joins the picked tiles, so a zigzag word reads at
   // a glance. The overlay sits above the board and never takes pointer
   // events. The segments join tile EDGES, not centres: each one stops
-  // about a third of a tile short of the letter at both ends, so the line
-  // lives in the gap between tiles and never strikes through a letter.
-  // The step order lives in small badges tucked into the top-left corner
-  // of each picked tile (opposite the x3 badge top-right and the point pip
-  // bottom-right), so the letter itself is never covered: an opaque dot
-  // dead-centre over a tile hides the very letter the player is spelling.
-  // The last pick is remembered so a window resize redraws the path at the
-  // new tile positions instead of leaving it stale.
+  // short of the letter at both ends, so the line lives in the gap
+  // between tiles and never strikes through a letter. Diagonal segments
+  // get a much longer inset than orthogonal ones (0.66 of a tile instead
+  // of 0.34): a diagonal runs through the tile's corner, where the golden
+  // x3 badge sits — the segment must end beyond the badge to stay in the
+  // gutter. The step order lives in small badges tucked into the top-left
+  // corner of each picked tile (opposite the x3 badge top-right and the
+  // point pip bottom-right), so the letter itself is never covered: an
+  // opaque dot dead-centre over a tile hides the very letter the player
+  // is spelling. The last pick is remembered so a window resize redraws
+  // the path at the new tile positions instead of leaving it stale.
   let lastPicked = [];
 
   function drawPath(picked) {
@@ -123,7 +122,17 @@ export function createRenderer() {
       const len = Math.hypot(dx, dy) || 1;
       const ux = dx / len;
       const uy = dy / len;
-      const inset = 0.34 * Math.min(w1, w2);
+      // A diagonal segment needs a much longer inset (0.66 of a tile)
+      // than an orthogonal one (0.34): a diagonal runs straight through
+      // the tile's corner, where the golden x3 badge sits — the badge's
+      // near edge is ~0.50 tile-widths from the centre along the diagonal
+      // and its far edge ~0.63, so a 0.42 inset still strikes straight
+      // across it. At 0.66 both ends stop beyond the badge, and the
+      // segment lives strictly in the inter-tile gutter between the two
+      // tiles. An orthogonal segment runs down the tile's centre line, so
+      // it never goes near a corner badge and 0.34 is enough.
+      const diagonal = Math.abs(dx) > 1 && Math.abs(dy) > 1;
+      const inset = (diagonal ? 0.66 : 0.34) * Math.min(w1, w2);
       const line = document.createElementNS(NS, 'line');
       line.setAttribute('x1', x1 + ux * inset);
       line.setAttribute('y1', y1 + uy * inset);
@@ -208,6 +217,39 @@ export function createRenderer() {
     }, 450);
   }
 
+  // After a word is spelled, only the tiles the word used drop in with
+  // fresh letters: the rest of the board stays put, so the player sees
+  // exactly which letters turned over.
+  function dropInTiles(indices) {
+    const tiles = els.board.children;
+    for (const i of indices) {
+      if (tiles[i]) tiles[i].classList.add('dropped');
+    }
+    setTimeout(() => {
+      for (const i of indices) {
+        if (tiles[i]) tiles[i].classList.remove('dropped');
+      }
+    }, 450);
+  }
+
+  // Flash the anchored tiles that blocked a faller in the wash: the pin
+  // held the column up and the letter above it washed away instead of
+  // landing, so the block is shown, not silent. board.blockedAnchors is
+  // set by washTide; a board that never washed has none.
+  function flashBlocked(board) {
+    const blocked = board.blockedAnchors || [];
+    if (blocked.length === 0) return;
+    const tiles = els.board.children;
+    for (const i of blocked) {
+      if (tiles[i]) tiles[i].classList.add('anchor-block');
+    }
+    setTimeout(() => {
+      for (const i of blocked) {
+        if (tiles[i]) tiles[i].classList.remove('anchor-block');
+      }
+    }, 900);
+  }
+
   // Pulse the new golden tile for a second so the player sees it moved.
   function pulseGolden(index) {
     const tiles = els.board.children;
@@ -226,11 +268,20 @@ export function createRenderer() {
     els.preview.innerHTML = '';
     els.preview.dataset.state = state || '';
     if (!text) {
-      els.preview.textContent = 'Pick letters to spell a word';
+      // The placeholder is a muted 15px span, not the 30px/800 word
+      // style: the hint must never wrap to two lines and shift the board
+      // mid-drag. The preview box itself has a fixed height (see CSS), so
+      // swapping between hint and word cannot move anything below it.
+      const ph = document.createElement('span');
+      ph.className = 'preview-placeholder';
+      ph.textContent = 'Pick letters to spell a word';
+      els.preview.appendChild(ph);
       return;
     }
     const word = document.createElement('span');
-    word.className = 'preview-word';
+    // A long word (9+ letters) drops a size so word + formula + pills
+    // still fit on one line without wrapping the preview.
+    word.className = text.length > 8 ? 'preview-word long' : 'preview-word';
     word.textContent = text;
     els.preview.appendChild(word);
     if (formula) {
@@ -287,10 +338,6 @@ export function createRenderer() {
       if (els.anchorCount) els.anchorCount.textContent = `×${hud.anchorCharges}`;
       els.anchorBtn.disabled = hud.anchorCharges <= 0;
     }
-    // The side column's live legend: the tide countdown and the anchor
-    // bank, so the panel is never a dead void mid-round.
-    if (els.legendTide) els.legendTide.textContent = `${Math.ceil(hud.tideLeft)}s`;
-    if (els.legendAnchors) els.legendAnchors.textContent = String(hud.anchorCharges);
   }
 
   // Highlight the ANCHOR button while the player is choosing a tile to
@@ -334,8 +381,25 @@ export function createRenderer() {
     els.endWords.textContent = String(stats.words);
     els.endLongest.textContent = stats.longest || '—';
     els.endBest.textContent = stats.best ? `${stats.best.word} (+${stats.best.points})` : '—';
-    if (els.endPersonalBest) els.endPersonalBest.textContent = String(stats.personalBest ?? 0);
-    if (els.endLongestYet) els.endLongestYet.textContent = stats.longestYet || '—';
+    // A new record shows as an inline NEW BEST badge next to the number
+    // it beats — Total score and Longest word are not repeated in their
+    // own rows. Old badges are cleared first so a second round cannot
+    // inherit the first round's badge.
+    for (const el of [els.endScore, els.endLongest]) {
+      for (const badge of el.querySelectorAll('.new-best')) badge.remove();
+    }
+    if (stats.isNewBest && els.endScore) {
+      const badge = document.createElement('span');
+      badge.className = 'new-best';
+      badge.textContent = 'NEW BEST';
+      els.endScore.appendChild(badge);
+    }
+    if (stats.isNewLongest && stats.longest && els.endLongest) {
+      const badge = document.createElement('span');
+      badge.className = 'new-best';
+      badge.textContent = 'NEW BEST';
+      els.endLongest.appendChild(badge);
+    }
     if (els.endRescues) els.endRescues.textContent = String(stats.rescues ?? 0);
     if (els.endMaxCombo) {
       els.endMaxCombo.textContent = (stats.maxCombo ?? 0) > 0
@@ -389,6 +453,8 @@ export function createRenderer() {
     paintBoard,
     washFlash,
     dropIn,
+    dropInTiles,
+    flashBlocked,
     pulseGolden,
     setWordPreview,
     setNote,

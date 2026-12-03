@@ -44,8 +44,15 @@ function tone(freq, durationSeconds, type = 'sine', volume = 0.07) {
   }
 }
 
-export function playPick() {
-  tone(520, 0.05, 'sine', 0.04);
+// The pick note climbs a pentatonic scale with each letter of the word
+// being built (C5 D5 E5 G5 A5 C6), so spelling a word sounds like a little
+// melody rising instead of the same flat blip on every tile. `step` is the
+// count of picked letters so far (1 for the first tile).
+const PICK_SCALE = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
+
+export function playPick(step = 1) {
+  const freq = PICK_SCALE[(Math.max(1, step) - 1) % PICK_SCALE.length];
+  tone(freq, 0.06, 'sine', 0.05);
 }
 
 export function playValid() {
@@ -57,10 +64,33 @@ export function playInvalid() {
   tone(160, 0.18, 'sawtooth', 0.05);
 }
 
+// The tide arrives as a wave, not a beep: a brief band-pass-filtered
+// noise sweep (400 Hz up to 2400 Hz), so it sounds like water rushing in.
 export function playTide() {
-  tone(440, 0.1);
-  setTimeout(() => tone(330, 0.12), 90);
-  setTimeout(() => tone(523, 0.16), 190);
+  if (!ctx || muted) return;
+  try {
+    const duration = 0.5;
+    const buffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * duration), ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 1.2;
+    filter.frequency.setValueAtTime(400, ctx.currentTime);
+    filter.frequency.exponentialRampToValueAtTime(2400, ctx.currentTime + duration);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.12, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start();
+    src.stop(ctx.currentTime + duration);
+  } catch {
+    // Sound is garnish; a failure here must never break the game.
+  }
 }
 
 // Short attention blip when the 5-second tide countdown starts.

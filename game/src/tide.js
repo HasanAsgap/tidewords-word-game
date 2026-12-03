@@ -33,3 +33,13 @@ export function tideEnterUrgent(tide) {
 export function tideFraction(tide) {
   return Math.max(0, Math.min(1, tide.left / tide.interval));
 }
+
+// Push the tide back by some seconds (a rescue word): the clock gains
+// time, capped at the current interval. If the pushback lifts the tide
+// out of its 5-second warning zone, the warning flag resets too —
+// otherwise the next entry into the zone silently fails to sound the
+// countdown cue, because tideEnterUrgent() thinks it already warned.
+export function tidePushBack(tide, seconds) {
+  tide.left = Math.min(tide.left + seconds, tide.interval);
+  if (tide.left > 5) tide.warned = false;
+}
